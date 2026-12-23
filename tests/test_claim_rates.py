@@ -114,7 +114,9 @@ def test_false_alarm_rate_of_overlapping_windows(lag, rho):
     (cal,) = relative_calibration(
       steps, _errors(rng, n, rho), windows_s=[0.1 * lag]
     )
-    alarms.append(cal.anees.verdict != "consistent")
+    a = cal.anees
+    assert (a.verdict == "optimistic") == (a.anees > a.hi)
+    alarms.append(not a.lo <= a.anees <= a.hi)
   assert np.mean(alarms) < 0.09
 
 

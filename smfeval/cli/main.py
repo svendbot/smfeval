@@ -36,7 +36,6 @@ from smfeval.report import (
   Report,
   build_report,
   diagnose,
-  recommendations,
   render_report,
 )
 from smfeval.report.verdict import (
@@ -47,7 +46,6 @@ from smfeval.report.verdict import (
 )
 from smfeval.scoring import (
   AneesResult,
-  ScoreSummary,
   anees_consistency,
   bias_variance,
   calibrate,
@@ -62,6 +60,8 @@ from smfeval.scoring import (
   translation_crps,
   translation_magnitude_interval_score,
 )
+from smfeval.scoring.alignment_error import alignment_sigma
+from smfeval.scoring.calibration import translation_nees
 from smfeval.scoring.pairwise import (
   PROPRIETY_CAVEAT,
   pair_translation_nees,
@@ -83,6 +83,7 @@ from smfeval.sync import (
   match_timestamps,
   nearest_indices,
   sync_risk,
+  trans_sigma,
 )
 
 
@@ -280,8 +281,8 @@ def main(argv: list[str] | None = None) -> int:
     help="comma-separated dof values (e.g. '3,5,10,30') for the Student-t "
     "belief-transform intervention: re-score the reference under a covariance-"
     "matched heavy-tailed predictive and report the mean proper log-score vs "
-    "ν. A finite ν* with lower score than Gaussian ⇒ the errors are heavy-"
-    "tailed and a robust likelihood would help (cross-filter, no re-run). "
+    "ν. Says whether the errors are heavy-tailed or the covariance is just "
+    "the wrong size. "
     "Requires gaussian_se3 input.",
   )
   ps.add_argument(
@@ -550,9 +551,10 @@ def _resolve_sync(
   return match_res, matched_est, matched_ref_t, matched_ref_q, risks, None
 
 
-def _compute_scores(
+def _pose_scores(
   pr: "PreparedRun", n_samples: int, alpha: float, seed: int
-) -> dict[str, ScoreSummary]:
+) -> dict[str, list[float]]:
+  """Every score of every scored pose, keyed as in the report's ``scores``."""
   order, convention = pr.est_header.order, pr.est_header.convention
   rng = np.random.default_rng(seed)
   crps_t: list[float] = []
@@ -574,17 +576,35 @@ def _compute_scores(
           s, ref_t, alpha, n_samples, rng, order, convention
         )
       )
-
-  boot_rng = np.random.default_rng(seed + 2)
-  scores: dict[str, ScoreSummary] = {
-    "translation_crps": summarize(crps_t, rng=boot_rng),
-    "energy_score": summarize(es, rng=boot_rng),
+  scores = {
+    "translation_crps": crps_t,
+    "energy_score": es,
+    "log_score_translation": log_trans,
+    "interval_score": is_t,
   }
-  if log_trans:
-    scores["log_score_translation"] = summarize(log_trans, rng=boot_rng)
-  if is_t:
-    scores["interval_score"] = summarize(is_t, rng=boot_rng)
-  return scores
+  return {name: values for name, values in scores.items() if values}
+
+
+def _per_pose(pr: "PreparedRun", scores: dict[str, list[float]]) -> dict:
+  """Columns of equal length, one entry per scored pose, in time order."""
+  header = pr.est_header
+  error = [
+    float(np.linalg.norm(s.translation - ref_t))
+    for s, ref_t in zip(pr.aligned_est, pr.matched_ref_t, strict=True)
+  ]
+  columns: dict = {
+    "timestamp": [float(s.timestamp) for s in pr.aligned_est],
+    "position_error_m": error,
+  }
+  if header.representation is not Representation.DETERMINISTIC:
+    # None where an ensemble has too few effective particles for a covariance
+    columns["nees"] = [
+      translation_nees(s, ref_t, ref_q, header.order, header.convention)
+      for s, ref_t, ref_q in zip(
+        pr.aligned_est, pr.matched_ref_t, pr.matched_ref_q, strict=True
+      )
+    ]
+  return columns | scores
 
 
 @dataclass
@@ -606,6 +626,8 @@ class PreparedRun:
   fit_length_m: float  # reference path length the alignment was fitted over
   n_held_out: int  # poses spent on the fit under --n_to_align
   n_unusable: int  # poses dropped for having no usable belief
+  align_sigma_m: float  # median alignment error at the scored poses
+  align_sigma_ratio: float | None  # the same in stated sigmas, if any
 
 
 def _usable_beliefs(steps: list[Step], header: SquareHeader) -> np.ndarray:
@@ -735,7 +757,7 @@ def _prepare(args: argparse.Namespace) -> PreparedRun:
     fit_ref_t,
     mode=args.align or align_mode_for_gauge(est_header.gauge),
   )
-  aligned_est = [
+  aligned = [
     propagate_step(
       s,
       fit.transform,
@@ -743,8 +765,20 @@ def _prepare(args: argparse.Namespace) -> PreparedRun:
       tangent_convention=est_header.tangent_convention,
       tangent_order=est_header.tangent_order,
     )
-    for s in matched_est[n_held_out:]
+    for s in matched_est
   ]
+  positions = np.array([s.translation for s in aligned])
+  aligned_est = aligned[n_held_out:]
+  align_sigma = alignment_sigma(
+    fit, positions[:n_fit], fit_ref_t, positions[n_held_out:]
+  )
+  stated = np.array(
+    [
+      trans_sigma(s, est_header.order, est_header.convention)
+      for s in aligned_est
+    ]
+  )
+  has_sigma = stated > 0
 
   return PreparedRun(
     est_header=est_header,
@@ -760,6 +794,12 @@ def _prepare(args: argparse.Namespace) -> PreparedRun:
     ),
     n_held_out=n_held_out,
     n_unusable=int(np.count_nonzero(~usable)),
+    align_sigma_m=float(np.median(align_sigma)),
+    align_sigma_ratio=(
+      float(np.median(align_sigma[has_sigma] / stated[has_sigma]))
+      if has_sigma.any()
+      else None
+    ),
   )
 
 
@@ -919,20 +959,24 @@ def _score(args: argparse.Namespace) -> int:
       alpha=args.alpha,
     )
 
+  scores = _pose_scores(
+    pr, n_samples=args.n_samples, alpha=args.alpha, seed=args.seed
+  )
+  boot_rng = np.random.default_rng(args.seed + 2)
   rep = build_report(
     pr.match,
     pr.fit,
     est_header.gauge,
     sync_risks=pr.risks,
     ensemble=ensemble_diag,
-    scores=_compute_scores(
-      pr, n_samples=args.n_samples, alpha=args.alpha, seed=args.seed
-    ),
+    scores={k: summarize(v, rng=boot_rng) for k, v in scores.items()},
     calibration=cal,
     trajectory_length_m=pr.fit_length_m,
     sync_mode=args.sync,
     n_held_out=pr.n_held_out,
     n_unusable=pr.n_unusable,
+    alignment_sigma_m=pr.align_sigma_m,
+    alignment_sigma_ratio=pr.align_sigma_ratio,
   )
   if args.calibration and _skip_unless_gaussian(
     est_header, "calibration split"
@@ -956,8 +1000,10 @@ def _score(args: argparse.Namespace) -> int:
       )
     ]
   if args.student_t and _skip_unless_gaussian(est_header, "student-t"):
-    rep.student_t = _student_t_dict(pr, args.student_t)
-  rep.recommendations = recommendations(rep)
+    rep.student_t = _student_t_dict(
+      pr, args.student_t, heavy_tailed=cal is not None and cal.heavy_tailed
+    )
+  rep.per_pose = _per_pose(pr, scores)
   rep.diagnoses = diagnose(rep)
 
   if args.json_out is not None:
@@ -1018,15 +1064,16 @@ def _calibration_split_dict(
   return split
 
 
-def _student_t_dict(pr: PreparedRun, nus: list[float]) -> dict:
+def _student_t_dict(
+  pr: PreparedRun, nus: list[float], *, heavy_tailed: bool
+) -> dict:
   r"""Student-t belief-transform intervention: mean proper log-score vs ν.
 
   Re-scores the reference under a covariance-matched Student-t belief (heavier
   tails, same mean/Σ) and reports the mean negative log density vs ν, with the
-  Gaussian (ν→∞) baseline. The mean log-score is dominated by the overconfident
-  tail under a Gaussian; a heavy-tailed belief bounds the tail's contribution,
-  so a finite ν* with a lower mean ⇒ the errors are heavy-tailed and a robust
-  likelihood would help. Cross-filter, no filter re-run.
+  Gaussian (ν→∞) baseline. A finite ν with a lower mean does not show that the
+  errors are heavy-tailed: a covariance of the wrong size has the same effect.
+  ``heavy_tailed`` is the scale-free test of :mod:`smfeval.scoring.tails`.
   """
   gauss, tcols = student_t_logscore_sweep(
     pr.aligned_est,
@@ -1041,6 +1088,7 @@ def _student_t_dict(pr: PreparedRun, nus: list[float]) -> dict:
   best = min(sweep, key=lambda r: r["mean_neglogp"], default=None)
   return {
     "gaussian_mean_neglogp": g,
+    "heavy_tailed": heavy_tailed,
     "sweep": sweep,
     "best_nu": best["nu"] if best and best["mean_neglogp"] < g else None,
   }

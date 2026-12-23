@@ -21,7 +21,8 @@ from smfeval.sync.risk import DEFAULT_SYNC_RISK_THRESHOLD
 # 3.0: the PIT/KS check was removed — calibration now carries "coverage_p"
 # (exact binomial p on the ellipsoidal hit rate) and "n_coverage" in place of
 # "ks_p_translation"; sync carries "risk_n", the pairs with a defined risk;
-# "poses", "rpe" and "student_t" were added at the top level.
+# "poses", "rpe", "student_t" and "per_pose" were added at the top level;
+# "recommendations" was merged into "diagnoses".
 REPORT_SCHEMA_VERSION = "3.0"
 
 
@@ -39,14 +40,16 @@ class Report:
   # "windowed": [...]} of the log-score calibration/sharpness split.
   calibration_split: dict[str, Any] | None = None
   # Populated under --calibration: per-window track-frame bias/variance
-  # (bias_fraction + dominant axis), read by diagnose() for systematic bias.
+  # (bias_fraction, bias_p, dominant axis), read by diagnose() for systematic bias.
   bias_variance: list[dict[str, Any]] | None = None
   # Populated under --rpe-window: one RelativeErrorResult dict per window.
   rpe: list[dict[str, Any]] | None = None
   # Populated under --student-t: Gaussian baseline, nu sweep, best nu.
   student_t: dict[str, Any] | None = None
-  recommendations: list[str] = field(default_factory=list)
-  # Structured, actionable diagnoses; list of Diagnosis dataclasses.
+  # Columns with one entry per scored pose: timestamp, position_error_m, nees,
+  # and each key of ``scores``. JSON only.
+  per_pose: dict[str, list] = field(default_factory=dict)
+  # What was found and what to check; list of Diagnosis dataclasses.
   diagnoses: list[Any] = field(default_factory=list)
 
 
@@ -69,6 +72,8 @@ def build_report(
   sync_risk_threshold: float = DEFAULT_SYNC_RISK_THRESHOLD,
   n_held_out: int = 0,
   n_unusable: int = 0,
+  alignment_sigma_m: float | None = None,
+  alignment_sigma_ratio: float | None = None,
 ) -> Report:
   rep = Report()
   rep.poses = {
@@ -116,6 +121,9 @@ def build_report(
     "rotation_matrix": fit.fitted_rotation.tolist(),
     "residual_quantiles": _quantiles(fit.residuals, (0.5, 0.95)),
     "trajectory_length_m": trajectory_length_m,
+    # median alignment error at the scored poses: metres, and stated sigmas
+    "sigma_m": alignment_sigma_m,
+    "sigma_ratio": alignment_sigma_ratio,
   }
 
   if ensemble is not None:

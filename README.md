@@ -61,8 +61,8 @@ median of 2.37 (NEES is the error measured in standard deviations, squared).
 The scale gap **k = median NEES / 2.37** is the factor by which the published
 covariance is too tight, so each axis is off by about a factor 20.
 Here the filter's 90% credible ellipsoid never contains the reference. `smfeval
-score` goes further. It localizes the regime that is wrong (bulk vs tail) and
-emits [structured diagnoses with recommendations](#the-full-report).
+score` goes further. It says whether the gap is uniform or carried by a few
+poses, and emits [structured diagnoses](#the-full-report).
 
 ## No reference? Run two filters and score them against each other
 
@@ -135,6 +135,7 @@ Alignment
   Fitted Δxyz:            (-27.8424, 24.9711, 5.6239) m
   Fit residual (m):       median 0.0094, p95 0.0262
                           6 DoF removed over 32 m of trajectory
+  Fitted on:              the scored poses, which lowers their error slightly
 
 Scores
   Translation CRPS:           mean 0.004 m   [95% CI 0.003, 0.006]   (n=309)
@@ -155,16 +156,21 @@ Calibration
   Coverage test (binomial): p = 0.002  (n=309, effective 15)  [warning] possible miscalibration
   Translation z-score:    mean 1.61, std 1.00   (calibrated: 0.92, 0.39)
 
-Diagnoses (attribution → action)
+Diagnoses
+  [warning] translation_overconfident
+      The error is larger than the stated covariance allows. This does not say why.
+      · 90% ellipsoid holds 57.3% of the reference poses (p = 0.0022, 15 effective poses)
+      → The excess is uneven: the mean NEES is 1.6x what one scale factor would give. Look at when the NEES is high (per_pose in the JSON report). Scaling every covariance would leave the other poses under-confident.
+      → Timestamp gaps may explain part of this: see sync_risk.
+      → Add --calibration --rpe-window 0.1 to see whether the excess is already there between neighbouring poses.
   [warning] sync_risk
-      A competing confounder: timestamp-matching error shrinks short-window Σ_rel the same way local over-confidence does.
-      · 29.4% of pairs exceed sync risk 0.3
-      → Re-score with --sync=interpolate_ref to separate sync from a genuine calibration fault before trusting short-horizon verdicts.
-
-Recommendations
-  - 29.4% of pairs have sync risk > 0.3; consider cross-checking with --sync=interpolate_ref to confirm calibration findings.
-  - 6 DoF removed over 32 m of trajectory; post-alignment residuals are biased low. Consider --n_to_align to fit on a prefix and score on the remainder.
-  - Coverage significantly below nominal (binomial p < 0.05) — the filter is over-confident (claimed Σ too tight, reference falls outside the predicted intervals); widen process noise. Miscalibration is unlikely to be explained by sync error alone.
+      Timestamp gaps add position error that the belief does not cover, which looks like over-confidence.
+      · 29.4% of pairs moved more than 0.3 stated sigma during their timestamp gap
+      → Re-score with --sync=interpolate_ref. It removes the gaps, but not a constant clock offset.
+  [info] alignment_uncertain
+      The alignment is not well determined compared with the stated covariance, and the scores treat it as exact.
+      · alignment error is about 0.62 stated sigma per axis
+      → Do not lean on a verdict close to its threshold. A longer run determines the alignment better.
 ```
 
 *Point-LIO on Oxford Spires `christ-church-03`, reproduced from
@@ -177,7 +183,7 @@ Recommendations
 - ellipsoidal coverage with a binomial test on the effective sample size, and relative position error with a one-sided calibration
   check (`--rpe-window`, `--calibration`);
 - track-frame bias/variance attribution;
-- structured failure-mode diagnoses with recommended actions.
+- diagnoses: what was measured, and what is worth checking.
 
 Only translation is scored, not orientation: a proper score on SO(3) needs a
 belief density whose normaliser is intractable for the natural rotation
@@ -186,6 +192,8 @@ families, so rotation is left to future work (see
 
 `smfeval score --json` prints the structured report to stdout, and `--json-out`
 writes it to a file. Both follow [`docs/report.schema.json`](docs/report.schema.json).
+`scores` holds the summary of each score, and `per_pose` the score, NEES, and
+position error of every pose: `pandas.DataFrame(report["per_pose"])`.
 
 Why several scores? Each proper rule touches a different part of the predictive
 translation distribution (bulk shape, tails, a chosen coverage level), so

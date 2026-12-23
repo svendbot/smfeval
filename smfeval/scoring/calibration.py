@@ -38,6 +38,7 @@ from scipy.stats import binomtest, chi2
 
 from smfeval.format import TangentConvention, TangentOrder
 from smfeval.scoring.summary import autocorrelation_time
+from smfeval.scoring.tails import tail_test
 from smfeval.se3.lie import is_positive_definite, pose_residual, trans_slice
 from smfeval.steps import EnsembleStep, GaussianStep, Step
 
@@ -51,6 +52,9 @@ class CalibrationResult:
   coverage_p: float  # two-sided exact binomial p vs the nominal level
   z_translation_mean: float
   z_translation_std: float
+  k: float  # covariance scale gap: median NEES over its chi2_3 value
+  tail_ratio: float  # 1 when one scale factor explains the NEES
+  heavy_tailed: bool  # tail_ratio above 1 beyond its sampling noise
 
 
 def _whitened_translation_residual(
@@ -91,6 +95,18 @@ def _whitened_translation_residual(
   if not is_positive_definite(cov_t):
     return None
   return np.linalg.solve(np.linalg.cholesky(cov_t), rho)
+
+
+def translation_nees(
+  step: Step,
+  ref_t: np.ndarray,
+  ref_q: np.ndarray,
+  order: TangentOrder,
+  convention: TangentConvention = TangentConvention.RIGHT,
+) -> float | None:
+  """Dof-3 NEES of one pose; ``None`` where it has no usable covariance."""
+  z = _whitened_translation_residual(step, ref_t, ref_q, order, convention)
+  return None if z is None else float(z @ z)
 
 
 def _coverage_p(coverage: float, n_eff: float, nominal: float) -> float:
@@ -139,6 +155,8 @@ def calibrate(
   z_mean = float(z_t_arr.mean()) if z_t_arr.size else float("nan")
   z_std = float(z_t_arr.std(ddof=1)) if z_t_arr.size > 1 else float("nan")
 
+  tail = tail_test(np.array(d2))
+
   return CalibrationResult(
     coverage=cov,
     nominal_coverage=nominal,
@@ -147,4 +165,7 @@ def calibrate(
     coverage_p=_coverage_p(cov, n_eff, nominal),
     z_translation_mean=z_mean,
     z_translation_std=z_std,
+    k=float(np.median(d2) / chi2.ppf(0.5, df=3)) if d2 else float("nan"),
+    tail_ratio=tail.ratio,
+    heavy_tailed=tail.heavy,
   )

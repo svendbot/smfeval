@@ -169,7 +169,8 @@ def test_relative_calibration_consistent_at_unit_scale():
   r = res[0]
   assert r.anees.dof == 3
   assert r.anees.n > 100
-  assert r.anees.verdict == "consistent"
+  assert r.anees.verdict == "inconclusive"
+  assert r.anees.lo < r.anees.anees < r.anees.hi
 
 
 def test_relative_calibration_optimistic_when_overconfident():

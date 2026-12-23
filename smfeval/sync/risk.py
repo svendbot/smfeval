@@ -31,7 +31,7 @@ def _ref_velocity(ref_ts: np.ndarray, ref_pos: np.ndarray) -> np.ndarray:
   return v
 
 
-def _trans_sigma(
+def trans_sigma(
   step: Step, order: TangentOrder, convention: TangentConvention
 ) -> float:
   """Predictive translation 1-sigma in metres, or nan when there is none."""
@@ -71,7 +71,7 @@ def sync_risk(
   speeds = np.linalg.norm(velocities, axis=1)
   out = np.full(len(est_indices), np.nan)
   for k, (ei, gi) in enumerate(zip(est_indices, ref_indices, strict=True)):
-    sigma = _trans_sigma(est_steps[ei], tangent_order, tangent_convention)
+    sigma = trans_sigma(est_steps[ei], tangent_order, tangent_convention)
     if not np.isfinite(sigma) or sigma <= 0:
       continue
     dt = abs((est_ts[ei] + t_offset) - ref_ts[gi])

@@ -5,7 +5,6 @@ from smfeval.report.diagnostics import (
   Severity,
   diagnose,
 )
-from smfeval.report.recommendations import recommendations
 from smfeval.report.text import render_report
 from smfeval.report.verdict import (
   NeesVerdict,
@@ -25,7 +24,6 @@ __all__ = [
   "diagnose",
   "nees_verdict",
   "pair_verdict_dict",
-  "recommendations",
   "render_nees_verdict",
   "render_pair_verdict",
   "render_report",

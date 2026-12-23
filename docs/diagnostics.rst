@@ -1,8 +1,10 @@
 Diagnostics and caveats
 =======================
 
-These outputs do not score the belief; they attribute a failure to a cause, flag
-confounders that can fake one, and tell you how much to trust the aggregates.
+The report ends with **diagnoses**. Each one says what was measured and what is
+worth checking. It names a cause only where a measurement separates it from the
+alternatives, so an over-confident filter is reported as such, without a guess
+at which noise term is to blame.
 
 Track-frame bias vs variance
 ----------------------------
@@ -21,8 +23,30 @@ says whether the error is a fixable offset (close to 1) or irreducible noise
 - **along** — scale or time-offset (grows with speed);
 - **cross** — a lateral extrinsic or heading error.
 
-The axis attribution is what separates "recalibrate the rig" from "tune the
-noise model", and it drives the report's recommended actions.
+A few windows of slowly drifting errors also lean one way. The offset is
+therefore reported only when it is also significant (``bias_p`` below 0.01), with
+at most as many independent samples as windows fit end to end. On a run shorter
+than three windows nothing can be said.
+
+Uniform or uneven excess
+------------------------
+
+One covariance scale error multiplies the mean and the median NEES alike. Their
+ratio, over its :math:`\chi^2_3` value, is ``tail_ratio``: 1 when a single factor
+explains the errors, larger when some poses are much worse than the rest.
+``heavy_tailed`` tests it against its sampling noise. Multiplying every covariance
+by :math:`k` helps in the first case and leaves most poses under-confident in the
+second. A Student-t belief (``--student-t``) scores better in both, so a better
+score alone does not show heavy tails.
+
+Alignment error
+---------------
+
+The scores treat the fitted alignment as exact. ``sigma_ratio`` estimates its
+error at the scored poses, in units of the stated sigma. An alignment fitted on a
+short prefix (``--n_to_align``) can be metres off further along and make an honest
+filter look badly over-confident, so prefer fitting on all poses unless the prefix
+is long and has turns in it.
 
 Synchronization risk
 --------------------
@@ -35,11 +59,10 @@ its reference partner. The sync-risk score
    r = \frac{\lVert v_\mathrm{ref} \rVert \, |\Delta t|}{\sigma_\mathrm{trans}}
 
 measures the position error that slop induces, relative to the belief's own
-translation sigma; pairs above :math:`\sim 0.3` are flagged. Matching error
-shrinks the short-window covariance the same way genuine local over-confidence
-does, so when many pairs fire, re-score with ``--sync=interpolate_ref`` (a GP on
-:math:`SE(3)` queried at each estimate timestamp) before trusting a
-short-horizon calibration finding. Estimates that fall inside a reference gap
+translation sigma; pairs above :math:`\sim 0.3` are flagged. The slip adds to the
+error and looks like over-confidence, so when many pairs fire, re-score with
+``--sync=interpolate_ref`` (a GP on :math:`SE(3)` queried at each estimate
+timestamp). Estimates that fall inside a reference gap
 longer than 2.2 kernel length scales are dropped, not interpolated; for a
 reference slower than about 5 Hz raise ``--sync_length_scale`` to match.
 

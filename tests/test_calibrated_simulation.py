@@ -74,7 +74,7 @@ def test_windowed_calibration_is_heading_invariant(convention, yaw):
     steps, ref, windows_s=[0.1], tangent_convention=convention, alpha=0.01
   )[0]
   assert cal.anees.anees == pytest.approx(3.0, abs=0.25)
-  assert cal.anees.verdict == "consistent"
+  assert cal.anees.lo < cal.anees.anees < cal.anees.hi
 
 
 @pytest.mark.parametrize("score", [translation_crps, energy_score])

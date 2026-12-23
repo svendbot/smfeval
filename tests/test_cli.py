@@ -663,7 +663,65 @@ def test_n_to_align_scores_only_the_remainder(tmp_path, capsys):
   }
   assert {s["n"] for s in rep["scores"].values()} == {150}
   assert rep["calibration"]["n_coverage"] == 150
-  assert not any("--n_to_align" in r for r in rep["recommendations"])
+
+
+def test_json_has_the_scores_of_every_pose(tmp_path, capsys):
+  est, ref = _write_calibration_case(tmp_path, scale=2.0)
+  argv = ["score", str(est), str(ref), "--json", "--calibration"]
+  assert main([*argv, "--n_to_align", "50"]) == 0
+  rep = json.loads(capsys.readouterr().out)
+  cols = rep["per_pose"]
+  assert set(cols) == {"timestamp", "position_error_m", "nees", *rep["scores"]}
+  assert {len(c) for c in cols.values()} == {150}
+  _, steps = load_square(est)
+  assert cols["timestamp"] == [s.timestamp for s in steps[50:]]
+  for name, summary in rep["scores"].items():
+    assert np.mean(cols[name]) == pytest.approx(summary["mean"])
+  anees = rep["calibration_split"]["absolute"]["translation"]["anees"]
+  assert np.mean(cols["nees"]) == pytest.approx(anees)
+
+
+def test_per_pose_nees_is_null_for_a_collapsed_ensemble(tmp_path, capsys):
+  header, step = _ensemble(np.ones(8))
+  step.particles[:, :3] = np.random.default_rng(0).normal(size=(8, 3))
+  collapsed = replace(step, weights=np.array([1.0] + [0.0] * 7))
+  steps = [
+    replace(collapsed if k == 2 else step, timestamp=0.1 * k) for k in range(6)
+  ]
+  est, ref = tmp_path / "est.SQUARE", tmp_path / "ref.tum"
+  _write(est, header, steps)
+  ref.write_text("".join(f"{0.1 * k} 0 0 0 0 0 0 1\n" for k in range(6)))
+  argv = ["score", str(est), str(ref), "--align", "none", "--json"]
+  assert main([*argv, "--ref-body-frame", header.body_frame]) == 0
+  nees = json.loads(capsys.readouterr().out)["per_pose"]["nees"]
+  assert [v is None for v in nees] == [k == 2 for k in range(6)]
+
+
+def test_fitting_on_a_short_prefix_is_warned_about(tmp_path, capsys):
+  est, ref = _write_calibration_case(tmp_path, scale=1.0)
+
+  def findings(*flags: str) -> dict:
+    assert main(["score", str(est), str(ref), "--json", *flags]) == 0
+    rep = json.loads(capsys.readouterr().out)
+    return {d["mode"]: d for d in rep["diagnoses"]}
+
+  assert "alignment_uncertain" not in findings("--align", "none")
+  found = findings("--n_to_align", "10")
+  assert found["alignment_uncertain"]["severity"] == "warning"
+  main(["score", str(est), str(ref), "--n_to_align", "10"])
+  assert "the first 10 poses, which are not scored" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("scale", [1.0, 3.0])
+def test_student_t_does_not_call_a_wrong_scale_heavy_tailed(
+  tmp_path, capsys, scale
+):
+  est, ref = _write_calibration_case(tmp_path, scale=scale)
+  argv = ["score", str(est), str(ref), "--align", "none", "--student-t", "3,10"]
+  assert main(argv) == 0
+  out = capsys.readouterr().out
+  assert "heavier-tailed" not in out
+  assert ("the wrong size, not the wrong shape" in out) == (scale > 1.0)
 
 
 @pytest.mark.parametrize("n", ["0", "2", "200"])
@@ -691,7 +749,8 @@ def test_unusable_covariances_are_reported_not_hidden(tmp_path, capsys):
   rep = json.loads(capsys.readouterr().out)
   assert rep["poses"]["unusable"] == 180
   assert {s["n"] for s in rep["scores"].values()} == {20}
-  assert any("180 of 200" in r for r in rep["recommendations"])
+  (finding,) = [d for d in rep["diagnoses"] if d["mode"] == "unusable_beliefs"]
+  assert "180 of 200" in finding["signals_triggered"][0]
 
 
 def test_all_covariances_unusable_is_an_error(tmp_path, capsys):

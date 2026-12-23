@@ -52,7 +52,9 @@
       "p50": 0.02,
       "p95": 0.0375
     },
-    "trajectory_length_m": 5.0
+    "trajectory_length_m": 5.0,
+    "sigma_m": 0.0,
+    "sigma_ratio": null
   },
   "ensemble": null,
   "scores": {
@@ -86,6 +88,39 @@
   "bias_variance": null,
   "rpe": null,
   "student_t": null,
-  "recommendations": [],
+  "per_pose": {
+    "timestamp": [
+      0.0,
+      0.1,
+      0.2,
+      0.3,
+      0.4,
+      0.5
+    ],
+    "position_error_m": [
+      0.01,
+      0.02,
+      0.01,
+      0.03,
+      0.02,
+      0.04
+    ],
+    "translation_crps": [
+      0.00333333333333,
+      0.00666666666667,
+      0.00333333333333,
+      0.01,
+      0.00666666666667,
+      0.0133333333333
+    ],
+    "energy_score": [
+      0.01,
+      0.02,
+      0.01,
+      0.03,
+      0.02,
+      0.04
+    ]
+  },
   "diagnoses": []
 }

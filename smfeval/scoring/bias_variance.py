@@ -15,7 +15,9 @@ in the per-pair track frame (along = horizontally-projected reference heading, v
 
     MSE = ‖bias‖² + tr(cov),   bias = mean_t e,
 
-so ``bias_fraction = ‖bias‖²/MSE`` ∈ [0,1]: →1 systematic, →0 random. The
+so ``bias_fraction = ‖bias‖²/MSE`` ∈ [0,1]: →1 systematic, →0 random. A few
+windows of slowly drifting errors also lean one way, so ``bias_p`` tests the
+offset against its sampling noise. The
 dominant bias axis localises the channel (vertical → gravity/init; along →
 scale/time-offset; cross → lateral extrinsic/heading). Mirrors the benchmark's
 ``scripts/bias_variance_drift.py`` so smfeval's ``diagnose`` can read it.
@@ -24,8 +26,10 @@ scale/time-offset; cross → lateral extrinsic/heading). Mirrors the benchmark's
 from dataclasses import asdict, dataclass
 
 import numpy as np
+from scipy.stats import t as student_t
 
-from smfeval.scoring.relative import _default_tolerance, _window_pairs
+from smfeval.scoring.relative import _default_tolerance, _overlap, _window_pairs
+from smfeval.scoring.summary import autocorrelation_time
 
 _AXES = ("along", "cross", "vertical")
 
@@ -39,6 +43,7 @@ class BiasVarianceResult:
   bias: list[float]  # [along, cross, vertical] (m)
   std: list[float]  # [along, cross, vertical] (m)
   dominant_axis: str
+  bias_p: float  # chance of an offset this large from zero-mean errors
 
   def to_dict(self) -> dict:
     return asdict(self)
@@ -66,6 +71,25 @@ def _track_frame_errors(
       ek[:, 2],
     ]
   )
+
+
+def _bias_p(errors: np.ndarray, overlap: int) -> float:
+  """Smallest t-test p over the axes, Bonferroni-corrected.
+
+  The effective sample size is at most the number of windows that fit end to
+  end. Slowly drifting errors lean one way within a few windows, so fewer than
+  three say nothing and give 1.
+  """
+  n = len(errors)
+  p = 1.0
+  for e in errors.T:
+    n_eff = min(n / autocorrelation_time(e, overlap), n / overlap)
+    if n_eff < 3.0 or not e.any():
+      continue
+    se = float(e.std()) / np.sqrt(n_eff)
+    z = abs(float(e.mean())) / se if se > 0 else np.inf
+    p = min(p, 2.0 * float(student_t.sf(z, df=n_eff - 1.0)))
+  return min(1.0, p * errors.shape[1])
 
 
 def bias_variance(
@@ -103,6 +127,7 @@ def bias_variance(
         bias=bias.tolist(),
         std=np.sqrt(var).tolist(),
         dominant_axis=_AXES[int(np.argmax(np.abs(bias)))],
+        bias_p=_bias_p(ef, _overlap(i, j)),
       )
     )
   return out

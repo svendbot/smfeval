@@ -17,7 +17,7 @@ from smfeval.scoring.interval import interval_from_samples
 from smfeval.se3.lie import se3_exp
 from smfeval.se3.quat import rot_to_quat_xyzw
 from smfeval.steps import EnsembleStep, GaussianStep
-from smfeval.sync.risk import _trans_sigma
+from smfeval.sync.risk import trans_sigma
 from tests._factories import draw_from_belief
 from tests._factories import gauss_step as _gauss
 
@@ -332,7 +332,7 @@ def test_ensemble_sigma_reads_positive_log_weights_as_log():
 
   def sigma(fmt: WeightFormat) -> float:
     step = EnsembleStep(0.0, particles, log_w, fmt)
-    return _trans_sigma(step, TangentOrder.TRANS_ROT, TangentConvention.RIGHT)
+    return trans_sigma(step, TangentOrder.TRANS_ROT, TangentConvention.RIGHT)
 
   as_log, as_linear = sigma(WeightFormat.LOG), sigma(WeightFormat.LINEAR)
   unweighted = float(np.sqrt(particles[:, :3].var(axis=0).mean()))

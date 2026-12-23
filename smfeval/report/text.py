@@ -38,9 +38,7 @@ def render_report(rep: Report) -> str:
   out.append(_render_calibration(rep))
   if rep.calibration_split:
     out.append(_render_calibration_split(rep))
-  if rep.diagnoses:
-    out.append(_render_diagnoses(rep))
-  out.append(_render_recommendations(rep))
+  out.append(_render_diagnoses(rep))
   # Tables with key=value lines for downstream parsers go after the prose.
   if rep.rpe is not None:
     out.append(_render_rpe(rep.rpe))
@@ -115,6 +113,16 @@ def _render_alignment(rep: Report) -> str:
     lines.append(
       f"                          {a.get('dof_removed')} DoF removed "
       f"over {traj_len:.0f} m of trajectory"
+    )
+  if a.get("dof_removed"):
+    held_out = rep.poses.get("held_out", 0)
+    lines.append(
+      "  Fitted on:              "
+      + (
+        f"the first {held_out} poses, which are not scored"
+        if held_out
+        else "the scored poses, which lowers their error slightly"
+      )
     )
   lines.append("")
   return "\n".join(lines)
@@ -306,20 +314,25 @@ def _render_student_t(st: dict) -> str:
     out.append(
       f"  STUDENT_T nu={nu:g} mean_neglogp={t:.6f} delta_vs_gauss={t - g:.6f}"
     )
-  if st["best_nu"] is not None:
-    best = min(r["mean_neglogp"] for r in st["sweep"])
+  if st["heavy_tailed"]:
     out.append(
-      f"  -> nu*={st['best_nu']:g} improves the proper score by {g - best:.3f} "
-      "nat/scan: errors are heavy-tailed, a robust (Student-t) likelihood "
-      "would help."
+      "  -> the errors are heavier-tailed than one Gaussian scale explains."
+    )
+  elif st["best_nu"] is not None:
+    out.append(
+      f"  -> nu*={st['best_nu']:g} scores better, but one Gaussian scale "
+      "explains the errors: the covariance has the wrong size, not the wrong "
+      "shape."
     )
   else:
-    out.append("  -> no finite nu beats Gaussian: errors are not heavy-tailed.")
+    out.append("  -> no finite nu beats the Gaussian.")
   return "\n".join(out)
 
 
 def _render_diagnoses(rep: Report) -> str:
-  lines = ["Diagnoses (attribution → action)"]
+  if not rep.diagnoses:
+    return "Diagnoses\n  (none)\n"
+  lines = ["Diagnoses"]
   for d in rep.diagnoses:
     mode = getattr(d.mode, "value", d.mode)
     sev = getattr(d.severity, "value", d.severity)
@@ -329,15 +342,5 @@ def _render_diagnoses(rep: Report) -> str:
       lines.append(f"      · {sig}")
     for act in d.recommended_actions:
       lines.append(f"      → {act}")
-  lines.append("")
-  return "\n".join(lines)
-
-
-def _render_recommendations(rep: Report) -> str:
-  if not rep.recommendations:
-    return "Recommendations\n  (none)\n"
-  lines = ["Recommendations"]
-  for r in rep.recommendations:
-    lines.append(f"  - {r}")
   lines.append("")
   return "\n".join(lines)

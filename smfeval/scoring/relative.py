@@ -20,7 +20,7 @@ What the sum :math:`\Sigma_i + \Sigma_j` does support is a one-sided check, see
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 
 import numpy as np
@@ -118,8 +118,8 @@ class RelativeCalibrationResult:
   map/IMU prior, but FAST-LIO-class filters do not publish :math:`\Sigma_{ij}`.
   Ignoring that (positive) cross-covariance inflates :math:`\Sigma_\mathrm{rel}`,
   which *deflates* the NEES. So an ``optimistic`` verdict here is a genuine
-  lower bound on over-confidence (the true NEES is larger); a ``consistent`` or
-  ``conservative`` verdict cannot certify short-window calibration.
+  lower bound on over-confidence (the true NEES is larger). Anything else is
+  ``inconclusive``: an honest filter reads low here too.
   """
 
   window_s: float
@@ -162,12 +162,13 @@ def relative_calibration(
     nees, calib, sharp = batched_score_components(r, cov_rel)
     sig = np.sqrt(cov_rel[:, [0, 1, 2], [0, 1, 2]].sum(axis=1))
     finite = np.isfinite(calib)
+    anees = anees_consistency(nees, dof=3, alpha=alpha, overlap=_overlap(i, j))
+    if anees.verdict != "optimistic":
+      anees = replace(anees, verdict="inconclusive")
     results.append(
       RelativeCalibrationResult(
         window_s=float(w),
-        anees=anees_consistency(
-          nees, dof=3, alpha=alpha, overlap=_overlap(i, j)
-        ),
+        anees=anees,
         calibration_median=(
           float(np.median(calib[finite])) if finite.any() else float("nan")
         ),

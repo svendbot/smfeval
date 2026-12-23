@@ -37,10 +37,9 @@ interval is built on the effective sample size :math:`n / \tau`, with
 independent would call an honest but drifting filter miscalibrated about half
 the time. Overlapping relative windows also share poses, which
 :math:`\tau` accounts for at the lag where one window ends and another starts.
-The mean is outlier-dominated, so a median
-far below the ANEES points to a heavy-dynamics *tail* rather than a uniformly
-miscalibrated *bulk* — the distinction that routes the fix (a robust likelihood
-for a tail, a covariance widening for the bulk).
+The mean is outlier-dominated, so comparing it
+with the median shows whether the gap is uniform or carried by a few poses; see
+``tail_ratio`` in :doc:`diagnostics`.
 
 No-reference pairwise NEES
 --------------------------

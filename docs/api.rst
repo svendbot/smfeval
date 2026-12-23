@@ -14,6 +14,8 @@ Scoring rules and calibration
    smfeval.scoring.calibration
    smfeval.scoring.pairwise
    smfeval.scoring.relative
+   smfeval.scoring.tails
+   smfeval.scoring.alignment_error
    smfeval.scoring.bias_variance
    smfeval.scoring.ensemble_diag
    smfeval.scoring.summary
@@ -69,5 +71,4 @@ Reporting and CLI
    smfeval.report.verdict
    smfeval.report.diagnostics
    smfeval.report.text
-   smfeval.report.recommendations
    smfeval.cli.main

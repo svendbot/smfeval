@@ -80,6 +80,17 @@
   filter. `sqrt(k)` is right only when the covariance is too tight; too loose
   it is `1/sqrt(k)`, so k = 0.25 now reads "~2x too loose per axis" instead of
   "~0.5x".
+- The report no longer gives advice that its data do not support. On simulated
+  honest filters or known faults:
+  - It recommended `--n_to_align` on short runs, where a short prefix made
+    honest filters read as over-confident 99-100% of the time. It now estimates
+    the alignment error and warns when a prefix is too short.
+  - It called a covariance of the wrong size "heavy-tailed errors", from
+    `--student-t` and from the ANEES. A scale-free test now separates the two.
+  - It called slow drift a systematic bias in up to 63% of short runs. The bias
+    must now exceed its sampling noise.
+  - It ruled out sync error, blamed the accelerometer, and advised on process
+    noise without measuring any of them.
 
 ### Removed
 
@@ -100,6 +111,16 @@
 
 ### Changed
 
+- The report's "Recommendations" and "Diagnoses" are one list, `diagnoses`; the
+  JSON key `recommendations` is gone. New modes `alignment_uncertain` and
+  `unusable_beliefs`. `smfeval.report.recommendations` is removed.
+- `calibration` gains `k`, `tail_ratio`, and `heavy_tailed`; `alignment` gains
+  `sigma_m` and `sigma_ratio`; `bias_variance` rows gain `bias_p`; `student_t`
+  gains `heavy_tailed`.
+- `score --json` includes the scores of every pose under `per_pose`, with the
+  timestamp, position error, and NEES.
+- The windowed NEES verdict is `optimistic` or `inconclusive`. An honest filter
+  reads low there, so `consistent` and `conservative` meant nothing.
 - Report schema version 2.0 -> 3.0: `calibration.ks_p_translation` removed,
   `calibration.coverage_p` / `calibration.n_coverage` added, and `sync.risk_n`
   (pairs with a defined sync risk) added. Also new: top-level `poses`,
