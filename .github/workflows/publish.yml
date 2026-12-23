@@ -18,9 +18,13 @@ jobs:
           echo "tag=$tag  pyproject=$pyproject"
           [ "$tag" = "$pyproject" ] || { echo "::error::tag $tag != pyproject $pyproject"; exit 1; }
 
+  tests:
+    name: Test gate
+    uses: ./.github/workflows/test.yml
+
   build:
     name: Build distribution
-    needs: version-check
+    needs: [version-check, tests]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -64,7 +64,6 @@ ipython_config.py
 Pipfile.lock
 poetry.lock
 pdm.lock
-uv.lock
 .pdm.toml
 __pypackages__/
 
