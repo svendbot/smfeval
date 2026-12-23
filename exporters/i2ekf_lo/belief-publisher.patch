@@ -9,7 +9,7 @@ index 8eb66e3..98f2ff1 100644
 +    // I2EKF-LO state.cov tangent order is (rot[0..2], pos[3..5]); REP-103
 +    // wants (pos, rot). Permute the top-left 6x6 via perm=[3,4,5,0,1,2]
 +    // and write into pose.covariance (default-zero otherwise). Matches
-+    // SQUARE gaussian_se3 TANGENT_ORDER=translation_rotation.
++    // SQUARE gaussian TANGENT_ORDER=translation_rotation.
 +    {
 +        static const int perm[6] = {3, 4, 5, 0, 1, 2};
 +        for (int i = 0; i < 6; i++)

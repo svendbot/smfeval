@@ -12,10 +12,10 @@ energy-form characterisation we use here is from Gneiting & Raftery
 References:
 -----------
 Matheson, J. E. & Winkler, R. L. (1976). *Scoring rules for continuous
-probability distributions*. Management Science 22(10), 1087–1096.
+probability distributions*. Management Science 22(10), 1087-1096.
 
 Gneiting, T. & Raftery, A. E. (2007). *Strictly proper scoring rules,
-prediction, and estimation*. JASA 102(477), 359–378.
+prediction, and estimation*. JASA 102(477), 359-378.
 """
 
 import numpy as np

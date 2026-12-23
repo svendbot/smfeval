@@ -1,107 +1,104 @@
 Proper scores
 =============
 
-A scoring rule assigns the belief a penalty :math:`S(F, y)` at the realised
-position :math:`y`. A rule is *strictly proper* when the expected penalty is
-minimised only by reporting the true error distribution, so a filter cannot
-improve its score by hedging or sharpening its covariance dishonestly. All the
-rules below are strictly proper on the translation marginal. Smaller is better.
+A score gives the belief a penalty once the reference position is known. A score is
+*proper* if a filter gets the best expected score by stating its true uncertainty.
+It then gains nothing by stating a smaller or larger one. All scores on this page
+are proper, and smaller is better.
 
-Translation CRPS
-----------------
+No single score shows everything, so the report gives four. The energy score and the
+log score use the whole position distribution. CRPS looks at one axis at a time, so
+it does not see whether the stated correlation between the axes is right. The
+interval score only looks at the two ends of one interval.
 
-The continuous ranked probability score on each translation axis. For a
-Gaussian belief :math:`\mathcal N(\mu, \sigma^2)` it is closed form,
+CRPS
+----
+
+The continuous ranked probability score is computed for each axis and averaged over
+the three axes. For a Gaussian belief with mean :math:`\mu` and standard deviation
+:math:`\sigma`, and a reference value :math:`y`, it is
 
 .. math::
 
-   \mathrm{CRPS}\bigl(\mathcal N(\mu,\sigma^2), y\bigr)
-   = \sigma\Bigl[\omega\bigl(2\Phi(\omega) - 1\bigr)
+   \mathrm{CRPS} = \sigma\Bigl[\omega\bigl(2\Phi(\omega) - 1\bigr)
        + 2\varphi(\omega) - \tfrac{1}{\sqrt{\pi}}\Bigr],
    \qquad \omega = \frac{y - \mu}{\sigma},
 
-with :math:`\Phi, \varphi` the standard normal CDF and PDF (Gneiting &
-Raftery 2007). For an equally weighted ensemble it is the usual sample
-U-statistic; weighted particles are scored exactly, as the discrete
-distribution they define. The reported value is the mean over the three axes.
+where :math:`\Phi` and :math:`\varphi` are the distribution function and the density
+of the standard normal distribution (Gneiting & Raftery, 2007). For particles it is
+computed from the particles and their weights.
 
-The axes are world axes, so :math:`\sigma` comes from the world-frame position
-covariance: :math:`R\,\Sigma_t R^\top` for ``right_perturbation``, and with the
-rotation lever arm folded in for ``left_perturbation``. The energy score and the
-relative-pose windows use the same covariance.
+The axes are those of the world frame, so the stated covariance is first rotated
+into it. The energy score uses the same covariance.
 
-- **Units:** metres. **Direction:** smaller is sharper-and-accurate.
-- **How to read it:** CRPS rewards a sharp belief centred on the reference. When
-  the belief is badly over-confident (:math:`|\omega| \gg 1`) it **saturates**
-  toward the raw error :math:`|y-\mu|` and stops responding to :math:`\sigma`,
-  so on its own it understates gross miscalibration. Read it next to NEES
-  (:doc:`calibration`).
+- **Unit:** metres.
+- **How to read it:** if the filter is badly overconfident, CRPS is close to the
+  absolute error and hardly depends on the covariance any more. Two filters with the
+  same error then get almost the same CRPS, even if one is far more overconfident.
+  Read it together with NEES; see :doc:`calibration`.
 
-There is no relative-pose CRPS. A filter publishes one marginal per pose, each
-conditioned on different data, so it states no belief about the motion between
-two poses. Using the sum of the two marginals as that belief gives the best
-score to an over-confident filter. ``--rpe-window`` reports the relative
-position error itself, and with ``--calibration`` a one-sided NEES check.
+There is no CRPS for the relative motion between two poses. A filter states an
+uncertainty for each pose, but not how the errors of two poses are correlated, so it
+does not state an uncertainty for the motion between them. Adding the two covariances
+instead would give the best score to an overconfident filter. ``--rpe-window``
+reports the error of the relative motion itself.
 
 Energy score
 ------------
 
-The multivariate generalisation of CRPS (Gneiting & Raftery 2007, §4.2),
-applied to the :math:`3`-D translation vector. For independent draws
-:math:`X, X' \sim F` and observation :math:`y`,
+The energy score extends CRPS to all three axes at once (Gneiting & Raftery, 2007):
 
 .. math::
 
-   \mathrm{ES}(F, y) = \mathbb{E}\,\lVert X - y\rVert
-       - \tfrac12\,\mathbb{E}\,\lVert X - X'\rVert.
+   \mathrm{ES} = \mathbb{E}\,\lVert X - y\rVert
+       - \tfrac12\,\mathbb{E}\,\lVert X - X'\rVert,
 
-- **Units:** metres. **Direction:** smaller is better.
-- **How to read it:** the first term rewards accuracy, the second rewards
-  sharpness. At the reported covariance the energy score reduces to the
-  per-pose error norm that absolute pose error (APE) aggregates, so it
-  reproduces existing point-accuracy practice as a special case rather than
-  replacing it.
+where :math:`X` and :math:`X'` are two independent positions drawn from the belief,
+:math:`y` is the reference position, and :math:`\mathbb{E}` is the mean over the
+draws.
 
-Gaussian log score
-------------------
+- **Unit:** metres.
+- **How to read it:** the first term is the expected distance to the reference. The
+  second subtracts the spread that the filter itself stated. If the stated covariance
+  is very small, the score is close to the position error, as in absolute pose error
+  (APE).
 
-The negative log density of the reference under the predictive Gaussian (the
-*ignorance* score, Good 1952), on the translation residual (:math:`d = 3`):
+Log score
+---------
+
+The log score is the negative logarithm of the probability density that the belief
+gives to the reference position. It is reported for Gaussian beliefs only:
 
 .. math::
 
-   -\log p(e)
-   = \underbrace{\tfrac12\, e^\top \Sigma^{-1} e}_{\text{calibration}}
-   + \underbrace{\tfrac12\bigl(\log\det\Sigma + d\log 2\pi\bigr)}_{\text{sharpness}}.
+   \underbrace{\tfrac12\, e^\top \Sigma^{-1} e}_{\text{calibration}}
+   + \underbrace{\tfrac12\bigl(\log\det\Sigma + 3\log 2\pi\bigr)}_{\text{sharpness}},
 
-The split is exact and ``smfeval`` reports both terms (under ``--calibration``).
+where :math:`e` is the position error and :math:`\Sigma` is the stated position
+covariance. ``--calibration`` reports the two terms separately.
 
-- **Units:** nats. The sharpness term carries the units of :math:`\Sigma`, so
-  the absolute log score is **not** scale-invariant — compare values only under
-  a fixed unit convention.
-- **How to read it:** the **calibration** term is half the NEES — it asks
-  whether the spread matches the error, and keeps growing under over-confidence
-  where CRPS saturates. The **sharpness** term rewards a tight covariance. A
-  filter can win on sharpness while failing calibration; that combination is
-  the over-confidence the tool exists to surface. See the calibration/sharpness
-  verdict in :doc:`calibration`.
+- **Unit:** nats, with positions in metres. The value depends on the unit of length,
+  so only compare scores computed in the same unit.
+- **How to read it:** the calibration term is half the NEES. It grows without limit as
+  a filter becomes more overconfident, where CRPS levels off. The sharpness term
+  rewards a small covariance. An overconfident filter has a low sharpness term and a
+  high calibration term.
 
 Interval score
 --------------
 
-A proper score for a single central credible interval at level :math:`1-\alpha`
-(e.g. 90%), evaluated on the translation-magnitude marginal with bounds
-:math:`l, u` from the predictive samples:
+The interval score looks at the distance of the position from the estimated mean. It
+takes the interval :math:`[l, u]` that should hold this distance with probability
+:math:`1-\alpha`, 90% unless ``--alpha`` says otherwise. With :math:`y` the distance
+to the reference, the score is the width of the interval plus a penalty if :math:`y`
+is outside:
 
 .. math::
 
-   \mathrm{IS}_\alpha(l, u; y) = (u - l)
-     + \tfrac{2}{\alpha}(l - y)\,\mathbf 1\{y < l\}
-     + \tfrac{2}{\alpha}(y - u)\,\mathbf 1\{y > u\}.
+   \mathrm{IS} = (u - l)
+     + \tfrac{2}{\alpha}\max(l - y,\, 0)
+     + \tfrac{2}{\alpha}\max(y - u,\, 0).
 
-- **Units:** metres. **Direction:** smaller is better.
-- **How to read it:** it pays the interval width plus a penalty, scaled by
-  :math:`2/\alpha`, when the reference falls outside. It captures, at one chosen
-  coverage level, whether the belief is both tight and honest: a narrow
-  interval that misses is punished, a wide interval that always contains is
-  penalised on width.
+- **Unit:** metres.
+- **How to read it:** a wide interval always costs its width. A narrow one costs
+  little, unless it misses the reference.

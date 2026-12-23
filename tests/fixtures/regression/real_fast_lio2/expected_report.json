@@ -26,8 +26,8 @@
     }
   },
   "alignment": {
-    "declared_gauge": "se3",
-    "mode": "se3",
+    "gauge_freedom": "position_orientation",
+    "mode": "position_orientation",
     "dof_removed": 6,
     "scale": 1.0,
     "translation": [

@@ -13,16 +13,18 @@ class InputError(ValueError):
 
 
 class Representation(str, Enum):
-  GAUSSIAN_SE3 = "gaussian_se3"
-  ENSEMBLE_SE3 = "ensemble_se3"
-  DETERMINISTIC = "deterministic"
+  GAUSSIAN = "gaussian"
+  PARTICLES = "particles"
+  POSES_ONLY = "poses_only"
 
 
-class Gauge(str, Enum):
-  FIXED = "fixed"
-  SE3 = "se3"
-  GRAVITY_YAW = "gravity_yaw"
-  SIM3 = "sim3"
+class GaugeFreedom(str, Enum):
+  """What the system chose freely at the start; fitted before scoring."""
+
+  NONE = "none"
+  POSITION_YAW = "position_yaw"
+  POSITION_ORIENTATION = "position_orientation"
+  POSITION_ORIENTATION_SCALE = "position_orientation_scale"
 
 
 class TangentConvention(str, Enum):
@@ -60,15 +62,14 @@ class SquareHeader:
   representation: Representation
   pose_frame: str
   body_frame: str
-  gauge: Gauge
+  gauge_freedom: GaugeFreedom
   timestamp_unit: TimestampUnit
   algorithm: str
-  algorithm_version: str
 
   tangent_convention: TangentConvention | None = None
   tangent_order: TangentOrder | None = None
 
-  weighted: bool | None = None
+  # Set if and only if the rows of an ensemble have a weight column.
   weight_format: WeightFormat | None = None
 
   @property
@@ -90,11 +91,10 @@ class TumHeader:
   def to_square(self) -> SquareHeader:
     return SquareHeader(
       format_version=FORMAT_VERSION,
-      representation=Representation.DETERMINISTIC,
+      representation=Representation.POSES_ONLY,
       pose_frame=self.pose_frame,
       body_frame=self.body_frame,
-      gauge=Gauge.FIXED,
+      gauge_freedom=GaugeFreedom.NONE,
       timestamp_unit=TimestampUnit.SECONDS,
       algorithm="tum",
-      algorithm_version="0",
     )

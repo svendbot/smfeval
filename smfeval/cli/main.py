@@ -10,7 +10,6 @@ from pathlib import Path
 import numpy as np
 
 from smfeval.align import (
-  align_mode_for_gauge,
   apply_body_transform,
   fit_alignment,
   propagate_step,
@@ -18,7 +17,7 @@ from smfeval.align import (
 from smfeval.align.fit import AlignmentFit
 from smfeval.format import (
   FormatError,
-  Gauge,
+  GaugeFreedom,
   InputError,
   Representation,
   SquareHeader,
@@ -63,7 +62,7 @@ from smfeval.scoring import (
 from smfeval.scoring.alignment_error import alignment_sigma
 from smfeval.scoring.calibration import translation_nees
 from smfeval.scoring.pairwise import (
-  PROPRIETY_CAVEAT,
+  PAIR_NOTE,
   pair_translation_nees,
 )
 from smfeval.se3.lie import (
@@ -92,12 +91,35 @@ def _float_list(text: str) -> list[float]:
   return [float(x) for x in text.split(",") if x.strip()]
 
 
+def _choices(enum: type[Enum]) -> str:
+  """The accepted values; argparse would list the Python member names."""
+  return "{" + ",".join(e.value for e in enum) + "}"
+
+
 def _add_common_args(p: argparse.ArgumentParser) -> None:
   """Flags shared by the verbs that pair an estimate with a reference."""
-  p.add_argument("--t_max_diff", type=float, default=0.01)
-  p.add_argument("--t_offset", type=float, default=0.0)
   p.add_argument(
-    "--align", default=None, choices=["none", "se3", "gravity_yaw", "sim3"]
+    "--t_max_diff",
+    type=float,
+    default=0.01,
+    help="largest time in seconds between an estimated pose and its reference "
+    "pose; poses without one that close are not scored (default 0.01)",
+  )
+  p.add_argument(
+    "--t_offset",
+    type=float,
+    default=0.0,
+    help="seconds to add to the timestamps of the estimate, to correct a known "
+    "clock offset (default 0)",
+  )
+  p.add_argument(
+    "--align",
+    type=GaugeFreedom,
+    default=None,
+    choices=list(GaugeFreedom),
+    metavar=_choices(GaugeFreedom),
+    help="what to fit to the reference before scoring; by default the "
+    "GAUGE_FREEDOM of the estimate",
   )
   p.add_argument(
     "--n_to_align",
@@ -109,92 +131,100 @@ def _add_common_args(p: argparse.ArgumentParser) -> None:
   p.add_argument(
     "--ref-body-frame",
     default=None,
-    help="body frame of the reference file (required when it is plain TUM)",
+    help="body frame of the reference (required when it is a TUM file)",
   )
   p.add_argument(
     "--ref-pose-frame",
     default="world",
-    help="pose frame (outer container) of the reference file when it is "
-    'plain TUM. Default "world", matching the common TUM convention. '
-    "Must equal the estimate's POSE_FRAME — no in-tool transform.",
+    help="frame the poses of the reference are in, when it is a TUM "
+    'file. Default "world". '
+    "Must equal the estimate's POSE_FRAME; smfeval does not convert between "
+    "pose frames.",
   )
   p.add_argument(
     "--body-frame-transform",
     type=Path,
     default=None,
-    help='JSON file {"R": [9 floats row-major], "t": [3 floats]} giving '
-    "T_est_body__ref_body (the new body frame's pose in the old body "
-    "frame). Required when est and reference declare different BODY_FRAMEs.",
+    help='JSON file {"R": [9 floats row-major], "t": [3 floats]} with '
+    "the pose of the reference body frame in the estimate body frame. "
+    "Required when the two files declare different body frames.",
   )
   p.add_argument(
     "--sync",
     type=SyncMode,
     choices=list(SyncMode),
+    metavar=_choices(SyncMode),
     default=SyncMode.NEAREST,
-    help="reference-matching strategy. 'nearest' (default) picks the nearest "
-    "reference timestamp; 'interpolate_ref' fits a piecewise GP on SE(3) over "
-    "a local window of reference samples and queries it at each est timestamp "
-    "(Zhang & Scaramuzza 2019, §IV.B).",
+    help="how each estimated pose gets its reference pose. 'nearest' (default) "
+    "takes the reference pose with the nearest timestamp; 'interpolate_ref' "
+    "interpolates the reference at the timestamp of the estimate, with a "
+    "Gaussian process (Zhang & Scaramuzza 2019, section IV.B).",
   )
   p.add_argument(
     "--sync_window",
     type=int,
     default=10,
-    help="number of reference samples per GP window when --sync=interpolate_ref",
+    help="number of reference poses used for each interpolation when "
+    "--sync=interpolate_ref",
   )
   p.add_argument(
     "--sync_length_scale",
     type=float,
     default=0.1,
-    help="SE-kernel length scale in seconds when --sync=interpolate_ref. "
+    help="length scale in seconds of the Gaussian process when "
+    "--sync=interpolate_ref. "
     "Estimates inside a reference gap longer than "
     f"{MAX_GAP_LENGTH_SCALES:g} length scales are dropped, so raise this for "
     "a slow reference.",
   )
-  # escape hatch: estimates without a SQUARE header --------------------------
+  # options for a TUM estimate, which has no header --------------------------
   p.add_argument(
     "--cov",
     type=Path,
     default=None,
-    help="sidecar covariance file for a bare-TUM estimate: rows "
-    "'timestamp c11 c21 c22 ... c66' (21 row-major lower-triangle entries "
-    "of the 6x6 tangent covariance, same packing as SQUARE), matched 1:1 "
-    "to the pose rows by timestamp",
+    help="file with the covariances of a TUM estimate. Each row is "
+    "'timestamp c11 c21 c22 c31 ... c66': the 21 entries on and below the "
+    "diagonal of the 6x6 covariance, row by row. It needs one row for each "
+    "pose, in the same order",
   )
   p.add_argument(
     "--est-body-frame",
     default=None,
-    help="body frame of the estimate when it is a bare TUM file (required "
-    "in that case; SQUARE estimates declare it in the header)",
+    help="body frame of the estimate, when it is a TUM file (required then; a "
+    "SQUARE file states it in the header)",
   )
   p.add_argument(
     "--est-pose-frame",
     default="world",
-    help='pose frame of a bare-TUM estimate (default "world")',
+    help='frame the poses of a TUM estimate are in (default "world")',
   )
   p.add_argument(
     "--tangent-convention",
     type=TangentConvention,
     choices=list(TangentConvention),
+    metavar=_choices(TangentConvention),
     default=TangentConvention.RIGHT,
-    help="tangent perturbation convention of a bare-TUM estimate's "
-    "covariance (default right_perturbation)",
+    help="convention of the covariances of a TUM estimate (default "
+    "right_perturbation: the error is in the body frame)",
   )
   p.add_argument(
     "--tangent-order",
     type=TangentOrder,
     choices=list(TangentOrder),
+    metavar=_choices(TangentOrder),
     default=TangentOrder.TRANS_ROT,
-    help="tangent block order of a bare-TUM estimate's covariance "
-    "(default translation_rotation)",
+    help="order of the covariance entries of a TUM estimate (default "
+    "translation_rotation)",
   )
   p.add_argument(
-    "--gauge",
-    type=Gauge,
-    choices=list(Gauge),
-    default=Gauge.SE3,
-    help="gauge freedom of a bare-TUM estimate (default se3: full SE(3) "
-    "alignment is fitted before scoring)",
+    "--gauge-freedom",
+    type=GaugeFreedom,
+    choices=list(GaugeFreedom),
+    metavar=_choices(GaugeFreedom),
+    default=GaugeFreedom.POSITION_ORIENTATION,
+    help="what the system behind a TUM estimate chose freely when it started. "
+    "It is fitted to the reference before scoring (default "
+    "position_orientation)",
   )
 
 
@@ -202,20 +232,18 @@ def main(argv: list[str] | None = None) -> int:
   parser = argparse.ArgumentParser(prog="smfeval")
   sub = parser.add_subparsers(dest="cmd", required=True)
 
-  pv = sub.add_parser("validate", help="header and row sanity checks")
+  pv = sub.add_parser("validate", help="check that a SQUARE file is valid")
   pv.add_argument("file", type=Path)
   pv.add_argument(
     "--strict",
     action="store_true",
-    help="per-row exporter checks: covariance SPD, plausible magnitude, "
-    "not degenerate-zero, finite poses (the gate for contributed "
-    "exporters; no reference needed)",
+    help="also check each covariance: positive definite, not zero, and of a "
+    "plausible size. Contributed exporters must pass this",
   )
 
   pn = sub.add_parser(
     "nees",
-    help="three-line calibration verdict: median NEES, covariance scale "
-    "gap k, coverage",
+    help="say whether the stated covariance matches the error, in three lines",
   )
   pn.add_argument("est", type=Path, help="SQUARE-format estimate file")
   pn.add_argument("ref", type=Path, help="reference file (SQUARE or TUM)")
@@ -224,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     "--alpha",
     type=float,
     default=0.05,
-    help="significance level of the two-sided ANEES chi2 verdict",
+    help="significance level of the verdict",
   )
   pn.add_argument(
     "--json", action="store_true", help="print the verdict as JSON"
@@ -232,16 +260,27 @@ def main(argv: list[str] | None = None) -> int:
 
   pp = sub.add_parser(
     "pair",
-    help="no-reference verdict: score two filters against each other; "
-    "an elevated pairwise NEES certifies that at least one of them is "
-    "overconfident (k lower-bounds the worse one)",
+    help="score two filters against each other, without a reference. If their "
+    "difference is larger than both covariances allow, at least one of them "
+    "is overconfident",
   )
   pp.add_argument(
     "a", type=Path, help="SQUARE-format trajectory A (aligned to B)"
   )
   pp.add_argument("b", type=Path, help="SQUARE-format trajectory B")
-  pp.add_argument("--t_max_diff", type=float, default=0.01)
-  pp.add_argument("--alpha", type=float, default=0.05)
+  pp.add_argument(
+    "--t_max_diff",
+    type=float,
+    default=0.01,
+    help="largest time in seconds between two poses that are compared "
+    "(default 0.01)",
+  )
+  pp.add_argument(
+    "--alpha",
+    type=float,
+    default=0.05,
+    help="significance level of the verdict (default 0.05)",
+  )
   pp.add_argument(
     "--min-matched",
     type=int,
@@ -252,8 +291,9 @@ def main(argv: list[str] | None = None) -> int:
     "--body-frame-transform",
     type=Path,
     default=None,
-    help='JSON file {"R": [...], "t": [...]} re-expressing A in B\'s body '
-    "frame; required when the two files declare different BODY_FRAMEs.",
+    help='JSON file {"R": [9 floats row-major], "t": [3 floats]} with the '
+    "pose of B's body frame in A's body frame. Required when the two files "
+    "declare different body frames.",
   )
   pp.add_argument(
     "--json", action="store_true", help="print the verdict as JSON"
@@ -263,68 +303,82 @@ def main(argv: list[str] | None = None) -> int:
   ps.add_argument("est", type=Path, help="SQUARE-format estimate file")
   ps.add_argument("ref", type=Path, help="reference file (SQUARE or TUM)")
   _add_common_args(ps)
-  ps.add_argument("--alpha", type=float, default=0.1)
-  ps.add_argument("--n_samples", type=int, default=128)
-  ps.add_argument("--seed", type=int, default=0)
+  ps.add_argument(
+    "--alpha",
+    type=float,
+    default=0.1,
+    help="coverage and the interval score use the region that should hold the "
+    "reference with probability 1 - alpha; also the significance level of the "
+    "--calibration verdict (default 0.1)",
+  )
+  ps.add_argument(
+    "--n_samples",
+    type=int,
+    default=128,
+    help="number of positions drawn from each Gaussian belief for the energy "
+    "score and the interval score (default 128)",
+  )
+  ps.add_argument(
+    "--seed",
+    type=int,
+    default=0,
+    help="seed for those draws and for the confidence intervals (default 0)",
+  )
   ps.add_argument(
     "--rpe-window",
     type=_float_list,
     default=None,
-    help="comma-separated relative-pose windows in seconds (e.g. "
-    "'0.1,1,10') for the relative position error (RPE). With --calibration, "
-    "gaussian_se3 input also gets a one-sided NEES check per window.",
+    help="comma-separated time windows in seconds, for example 0.1,1,10. Reports "
+    "the error of the change in position over each window (RPE). With "
+    "--calibration, also checks whether that error is larger than the stated "
+    "covariances allow.",
   )
   ps.add_argument(
     "--student-t",
     type=_float_list,
     default=None,
-    help="comma-separated dof values (e.g. '3,5,10,30') for the Student-t "
-    "belief-transform intervention: re-score the reference under a covariance-"
-    "matched heavy-tailed predictive and report the mean proper log-score vs "
-    "ν. Says whether the errors are heavy-tailed or the covariance is just "
-    "the wrong size. "
-    "Requires gaussian_se3 input.",
+    help="comma-separated degrees of freedom, for example 3,5,10,30. Scores the reference under a Student-t belief with the "
+    "stated mean and covariance, once per value, and compares the log scores "
+    "with the Gaussian one. Says whether the errors are heavy-tailed or the "
+    "covariance is just the wrong size. "
+    "Requires gaussian input.",
   )
   ps.add_argument(
     "--ess-inflate",
     type=Path,
     default=None,
-    help="ESS intervention: per-scan covariance inflation. A text file with "
-    "'timestamp c' rows; each step's Σ is scaled to c·Σ before scoring. "
-    "c = (n_eff/n_eff_ref)^β captures the correlated-measurement effect "
-    "(overconfidence ∝ point density, c∝n_eff). Source-agnostic / cross-filter "
-    "— generate the c-file from any per-scan density source. Composes with "
-    "--consume-ref-cov as Σ_eff = c·Σ_pred + Σ_ref.",
+    help="text file with rows 'timestamp c'. Each covariance is multiplied by "
+    "its factor c before scoring. Use it to test whether a correction for "
+    "correlated measurements would fix the overconfidence. With "
+    "--consume-ref-cov, the reference covariance is added after scaling.",
   )
   ps.add_argument(
     "--consume-ref-cov",
     action="store_true",
-    help="fold the reference observer covariance into the predictive before "
-    "scoring: Σ_eff = Σ_pred + Σ_ref (proof-of-concept; the score then accounts "
-    "for reference uncertainty, not just the filter's). Requires "
-    "--sync=interpolate_ref, which supplies Σ_ref as the GP predictive "
-    "covariance — a stand-in for the per-sample reference covariance datasets "
-    "do not yet ship (the call-to-action).",
+    help="add the uncertainty of the interpolated reference to the covariance of "
+    "the estimate before scoring, so that interpolation error does not count "
+    "against the filter. Requires --sync=interpolate_ref.",
   )
   ps.add_argument(
     "--calibration",
     action="store_true",
-    help="print the translation log-score calibration/sharpness split + ANEES "
-    "χ² consistency verdict (dof-3). The calibration term (½·NEES) stays "
-    "graded where CRPS/coverage saturate; the χ² interval gives an "
-    "optimistic|consistent|conservative verdict. Requires gaussian_se3 input.",
+    help="test whether the mean NEES (the squared error in stated standard "
+    "deviations) is what an honest covariance gives, and report the verdict "
+    "optimistic, consistent, or conservative. Also reports the part of the log "
+    "score that comes from the error and the part that comes from the size of "
+    "the covariance. Requires gaussian input.",
   )
   ps.add_argument(
     "--json-out",
     type=Path,
     default=None,
-    help="if set, also write the structured Report as JSON to this path",
+    help="also write the report as JSON to this file",
   )
   ps.add_argument(
     "--json",
     action="store_true",
-    help="print the structured Report as JSON to stdout (schema in "
-    "docs/report.schema.json) instead of the text report",
+    help="print the report as JSON instead of text; docs/report.schema.json "
+    "describes the fields",
   )
 
   args = parser.parse_args(argv)
@@ -447,7 +501,7 @@ def _load_ess_cfile(path: Path) -> tuple[np.ndarray, np.ndarray]:
 def _load_body_frame_transform(path: Path) -> np.ndarray:
   """Read an SE(3) ``T_est_body__ref_body`` from a JSON file with ``R``, ``t``.
 
-  Matches the Spires ``cam-lidar-imu.yaml`` convention: ``R`` is the 3×3
+  Matches the Spires ``cam-lidar-imu.yaml`` convention: ``R`` is the 3x3
   rotation row-major, ``t`` is the 3-vector. The semantics are that of a ROS
   transform ``target_T_source`` where ``target`` is the estimate's body frame
   and ``source`` is the reference's body frame.
@@ -474,7 +528,7 @@ def _resolve_sync(
   """Pair estimate and reference poses by --sync mode.
 
   Sixth element is the matched reference covariance (Q, 6, 6) under interpolate_ref
-  (the GP predictive Σ_ref), else None. Raises InputError when nothing matches.
+  (the covariance of the interpolated reference), else None. Raises InputError when nothing matches.
   """
   est_ts = np.array([s.timestamp for s in est_steps])
   ref_ts = np.array([s.timestamp for s in ref_steps])
@@ -596,7 +650,7 @@ def _per_pose(pr: "PreparedRun", scores: dict[str, list[float]]) -> dict:
     "timestamp": [float(s.timestamp) for s in pr.aligned_est],
     "position_error_m": error,
   }
-  if header.representation is not Representation.DETERMINISTIC:
+  if header.representation is not Representation.POSES_ONLY:
     # None where an ensemble has too few effective particles for a covariance
     columns["nees"] = [
       translation_nees(s, ref_t, ref_q, header.order, header.convention)
@@ -653,7 +707,7 @@ def _usable_beliefs(steps: list[Step], header: SquareHeader) -> np.ndarray:
 
 
 def _load_estimate(args: argparse.Namespace) -> tuple[SquareHeader, list[Step]]:
-  """io.load_estimate plus a stderr note when the escape hatch kicked in."""
+  """Load the estimate; for a TUM file, print the assumed header values."""
   was_tum = looks_like_tum(args.est)
   header, steps = load_estimate(
     args.est,
@@ -662,16 +716,16 @@ def _load_estimate(args: argparse.Namespace) -> tuple[SquareHeader, list[Step]]:
     body_frame=args.est_body_frame,
     tangent_convention=args.tangent_convention,
     tangent_order=args.tangent_order,
-    gauge=args.gauge,
+    gauge_freedom=args.gauge_freedom,
   )
   if was_tum:
     suffix = ""
-    if header.representation is Representation.GAUSSIAN_SE3:
+    if header.representation is Representation.GAUSSIAN:
       suffix = f", {header.convention.value}, {header.order.value}"
     print(
-      f"note: bare-TUM estimate read as {header.representation.value} "
+      f"note: TUM estimate read as {header.representation.value} "
       f"(body_frame={header.body_frame!r}, pose_frame={header.pose_frame!r}, "
-      f"gauge={header.gauge.value}{suffix})",
+      f"gauge_freedom={header.gauge_freedom.value}{suffix})",
       file=sys.stderr,
     )
   return header, steps
@@ -708,7 +762,7 @@ def _prepare(args: argparse.Namespace) -> PreparedRun:
 
   if est_header.pose_frame != ref_header.pose_frame:
     raise InputError(
-      f"pose frames differ — estimate is {est_header.pose_frame!r}, "
+      f"pose frames differ: the estimate is {est_header.pose_frame!r}, "
       f"reference is {ref_header.pose_frame!r}. The scoring tool does "
       "not transform between outer reference frames; pre-align both "
       "trajectories into a common pose frame, or pass --ref-pose-frame "
@@ -718,7 +772,7 @@ def _prepare(args: argparse.Namespace) -> PreparedRun:
   if est_header.body_frame != ref_header.body_frame:
     if args.body_frame_transform is None:
       raise InputError(
-        f"body frames differ — estimate is {est_header.body_frame!r}, "
+        f"body frames differ: the estimate is {est_header.body_frame!r}, "
         f"reference is {ref_header.body_frame!r}. Provide "
         "--body-frame-transform PATH with the SE(3) "
         "T_est_body__ref_body, or rewrite both trajectories in a common "
@@ -755,7 +809,7 @@ def _prepare(args: argparse.Namespace) -> PreparedRun:
   fit = fit_alignment(
     np.array([s.translation for s in matched_est[:n_fit]]),
     fit_ref_t,
-    mode=args.align or align_mode_for_gauge(est_header.gauge),
+    mode=args.align or est_header.gauge_freedom,
   )
   aligned = [
     propagate_step(
@@ -806,11 +860,11 @@ def _prepare(args: argparse.Namespace) -> PreparedRun:
 def _nees(args: argparse.Namespace) -> int:
   """Three-line calibration verdict on one estimate vs a reference."""
   pr = _prepare(args)
-  if pr.est_header.representation is not Representation.GAUSSIAN_SE3:
+  if pr.est_header.representation is not Representation.GAUSSIAN:
     raise InputError(
-      "nees needs gaussian_se3 (a published covariance); got "
+      "nees needs gaussian (a published covariance); got "
       f"{pr.est_header.representation.value}. Use 'score' for "
-      "deterministic or ensemble trajectories."
+      "a file with particles or without uncertainty."
     )
 
   comps = translation_components(
@@ -857,10 +911,10 @@ def _pair(args: argparse.Namespace) -> int:
   )
   v = nees_verdict(res.nees, dof=3, alpha=args.alpha, anees=res.anees)
   if args.json:
-    out = pair_verdict_dict(res, v, PROPRIETY_CAVEAT)
+    out = pair_verdict_dict(res, v, PAIR_NOTE)
     print(json.dumps(out, indent=2, default=_json_default))
   else:
-    print(render_pair_verdict(res, v, caveat=PROPRIETY_CAVEAT))
+    print(render_pair_verdict(res, v, caveat=PAIR_NOTE))
   return 0
 
 
@@ -895,8 +949,8 @@ def _adjust_covariance(
 
   if args.consume_ref_cov and ref_cov is None:
     raise InputError(
-      "--consume-ref-cov requires --sync=interpolate_ref (it supplies "
-      "Σ_ref as the GP predictive covariance)"
+      "--consume-ref-cov requires --sync=interpolate_ref which "
+      "estimates the uncertainty of the reference"
     )
 
   if ess_c is None and ref_cov is None:
@@ -925,10 +979,10 @@ def _adjust_covariance(
 
 def _skip_unless_gaussian(header: SquareHeader, what: str) -> bool:
   """Gate a gaussian-only side report; print the skip note when it fails."""
-  if header.representation is Representation.GAUSSIAN_SE3:
+  if header.representation is Representation.GAUSSIAN:
     return True
   print(
-    f"\n{what}: skipped — needs gaussian_se3 (a published covariance), "
+    f"\n{what}: skipped, because it needs a gaussian estimate; "
     f"got {header.representation.value}",
     file=sys.stderr,
   )
@@ -943,13 +997,13 @@ def _score(args: argparse.Namespace) -> int:
   order, convention = est_header.order, est_header.convention
 
   ensemble_diag = None
-  if est_header.representation is Representation.ENSEMBLE_SE3:
+  if est_header.representation is Representation.PARTICLES:
     ensemble_diag = ensemble_diagnostics(
       [s for s in pr.aligned_est if isinstance(s, EnsembleStep)]
     )
 
   cal = None
-  if est_header.representation is not Representation.DETERMINISTIC:
+  if est_header.representation is not Representation.POSES_ONLY:
     cal = calibrate(
       pr.aligned_est,
       pr.matched_ref_t,
@@ -966,7 +1020,7 @@ def _score(args: argparse.Namespace) -> int:
   rep = build_report(
     pr.match,
     pr.fit,
-    est_header.gauge,
+    est_header.gauge_freedom,
     sync_risks=pr.risks,
     ensemble=ensemble_diag,
     scores={k: summarize(v, rng=boot_rng) for k, v in scores.items()},
@@ -1023,9 +1077,9 @@ def _calibration_split_dict(
 ) -> dict:
   r"""Build the calibration/sharpness split dict consumed by the report + diagnose.
 
-  ``-log p`` splits exactly into ``calibration = ½·NEES`` and ``sharpness =
-  ½(log|Σ| + d·log2π)``; the ANEES χ² interval gives the translation
-  ``optimistic|consistent|conservative`` verdict (dof-3). Returns
+  ``-log p`` is the sum of ``calibration``, half the NEES, and ``sharpness``,
+  which depends only on the size of the covariance. The verdict comes from the
+  mean NEES (ANEES). Returns
   ``{"absolute": {...}, "windowed": [...]}``; ``windowed`` is present only when
   ``--rpe-window`` is set.
   """
@@ -1067,11 +1121,11 @@ def _calibration_split_dict(
 def _student_t_dict(
   pr: PreparedRun, nus: list[float], *, heavy_tailed: bool
 ) -> dict:
-  r"""Student-t belief-transform intervention: mean proper log-score vs ν.
+  r"""Student-t belief-transform intervention: mean log score for each degrees of freedom.
 
   Re-scores the reference under a covariance-matched Student-t belief (heavier
-  tails, same mean/Σ) and reports the mean negative log density vs ν, with the
-  Gaussian (ν→∞) baseline. A finite ν with a lower mean does not show that the
+  tails, same mean and covariance) and reports the mean negative log density
+  for each value of nu, next to the Gaussian. A nu with a lower mean does not show that the
   errors are heavy-tailed: a covariance of the wrong size has the same effect.
   ``heavy_tailed`` is the scale-free test of :mod:`smfeval.scoring.tails`.
   """

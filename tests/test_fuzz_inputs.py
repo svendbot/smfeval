@@ -31,9 +31,8 @@ _TOKENS = [
 
 def _text(representation: Representation, make) -> str:
   overrides: dict = {}
-  if representation is Representation.ENSEMBLE_SE3:
+  if representation is Representation.PARTICLES:
     overrides = {
-      "weighted": True,
       "weight_format": WeightFormat.LINEAR,
     }
   header = square_header(representation, **overrides)
@@ -54,13 +53,9 @@ def _ensemble(k: int) -> EnsembleStep:
 
 
 _VALID = [
-  _text(
-    Representation.GAUSSIAN_SE3, lambda k: gauss_step(float(k), _position(k))
-  ),
-  _text(
-    Representation.DETERMINISTIC, lambda k: det_step(float(k), _position(k))
-  ),
-  _text(Representation.ENSEMBLE_SE3, _ensemble),
+  _text(Representation.GAUSSIAN, lambda k: gauss_step(float(k), _position(k))),
+  _text(Representation.POSES_ONLY, lambda k: det_step(float(k), _position(k))),
+  _text(Representation.PARTICLES, _ensemble),
 ]
 
 

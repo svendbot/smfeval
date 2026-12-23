@@ -12,7 +12,7 @@ than the other. The two are compared over pairs of poses with a turn between
 them:
 
 - mislabelled: the covariance is rotated into the body frame.
-- correct: only the version changes.
+- correct: the covariance is kept.
 - undecided: too little turning, or no clear difference. Nothing is written;
   export the file from the bag again.
 
@@ -41,6 +41,15 @@ STEADY_FRAME = {
   "faster_lio_belief": "world",
   "point_lio_belief": "world",
   "i2ekf_lo_belief": "body",
+}
+# Names that changed. The exporters only wrote gaussian_se3 files.
+NEW_NAMES = {
+  f"#%FORMAT {OLD_VERSION}\n": f"#%FORMAT {FORMAT_VERSION}\n",
+  "#%REPRESENTATION gaussian_se3\n": "#%REPRESENTATION gaussian\n",
+  "#%GAUGE fixed\n": "#%GAUGE_FREEDOM none\n",
+  "#%GAUGE gravity_yaw\n": "#%GAUGE_FREEDOM position_yaw\n",
+  "#%GAUGE se3\n": "#%GAUGE_FREEDOM position_orientation\n",
+  "#%GAUGE sim3\n": "#%GAUGE_FREEDOM position_orientation_scale\n",
 }
 LAGS = (3, 5, 10, 20)  # poses
 MIN_TURN_DEG = 5.0
@@ -111,7 +120,9 @@ def main(argv: list[str] | None = None) -> int:
   if f"#%FORMAT {OLD_VERSION}\n" not in text:
     print(f"error: {args.old} is not {OLD_VERSION}", file=sys.stderr)
     return 2
-  f = io.StringIO(text.replace(OLD_VERSION, FORMAT_VERSION, 1))
+  for old, new in NEW_NAMES.items():
+    text = text.replace(old, new, 1)
+  f = io.StringIO(text)
   header = parse_header(f)
   steps = [s for s in iter_steps(f, header) if isinstance(s, GaussianStep)]
   steady = STEADY_FRAME.get(header.algorithm)
@@ -136,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
   if verdict == "mislabelled":
     for s in steps:
       rotate_to_body(s)
+  header.algorithm = header.algorithm.removesuffix("_belief")
   with args.new.open("w") as out:
     write_header(out, header)
     write_steps(out, steps, header)

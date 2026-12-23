@@ -15,7 +15,6 @@ import numpy as np
 import pytest
 
 from smfeval.align import (
-  align_mode_for_gauge,
   apply_body_transform,
   fit_alignment,
   propagate_step,
@@ -52,7 +51,7 @@ def _library_verdict(d: Path) -> str:
   est_header, raw = load_square(d / "est.SQUARE")
   est_steps = [s for s in raw if isinstance(s, GaussianStep)]
   if len(est_steps) != len(raw):
-    raise ValueError("notebook pipeline expects an all-gaussian_se3 estimate")
+    raise ValueError("notebook pipeline expects an all-gaussian estimate")
   _, ref_steps = load_tum(d / "ref.tum", pose_frame="world", body_frame="lidar")
 
   tf = json.loads((d / "imu_to_lidar.json").read_text())
@@ -78,7 +77,7 @@ def _library_verdict(d: Path) -> str:
   fit = fit_alignment(
     np.array([s.translation for s in matched]),
     ref_t,
-    mode=align_mode_for_gauge(est_header.gauge),
+    mode=est_header.gauge_freedom,
   )
   aligned = [
     propagate_step(

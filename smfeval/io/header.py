@@ -3,7 +3,7 @@ from typing import TextIO
 from smfeval.format import (
   FORMAT_VERSION,
   FormatError,
-  Gauge,
+  GaugeFreedom,
   Representation,
   SquareHeader,
   TangentConvention,
@@ -17,13 +17,11 @@ _COMMON_REQUIRED = (
   "REPRESENTATION",
   "POSE_FRAME",
   "BODY_FRAME",
-  "GAUGE",
+  "GAUGE_FREEDOM",
   "TIMESTAMP_UNIT",
   "ALGORITHM",
-  "ALGORITHM_VERSION",
 )
 _GAUSSIAN_REQUIRED = ("TANGENT_CONVENTION", "TANGENT_ORDER")
-_ENSEMBLE_REQUIRED = ("WEIGHTED", "WEIGHT_FORMAT")
 
 
 def parse_header(f: TextIO) -> SquareHeader:
@@ -60,23 +58,17 @@ def write_header(f: TextIO, h: SquareHeader) -> None:
   emit("REPRESENTATION", h.representation.value)
   emit("POSE_FRAME", h.pose_frame)
   emit("BODY_FRAME", h.body_frame)
-  emit("GAUGE", h.gauge.value)
+  emit("GAUGE_FREEDOM", h.gauge_freedom.value)
   emit("TIMESTAMP_UNIT", h.timestamp_unit.value)
   emit("ALGORITHM", h.algorithm)
-  emit("ALGORITHM_VERSION", h.algorithm_version)
-  if h.representation is Representation.GAUSSIAN_SE3:
+  if h.representation is Representation.GAUSSIAN:
     if not (h.tangent_convention and h.tangent_order):
       raise ValueError(
-        "gaussian_se3 header requires tangent_convention and tangent_order"
+        "gaussian header requires tangent_convention and tangent_order"
       )
     emit("TANGENT_CONVENTION", h.tangent_convention.value)
     emit("TANGENT_ORDER", h.tangent_order.value)
-  elif h.representation is Representation.ENSEMBLE_SE3:
-    if h.weighted is None or not h.weight_format:
-      raise ValueError(
-        "ensemble_se3 header requires weighted and weight_format"
-      )
-    emit("WEIGHTED", "true" if h.weighted else "false")
+  elif h.weight_format is not None:
     emit("WEIGHT_FORMAT", h.weight_format.value)
 
 
@@ -92,36 +84,33 @@ def _build(raw: dict[str, str]) -> SquareHeader:
     )
 
   rep = parse_enum(Representation, "REPRESENTATION", raw["REPRESENTATION"])
-  gauge = parse_enum(Gauge, "GAUGE", raw["GAUGE"])
+  gauge_freedom = parse_enum(
+    GaugeFreedom, "GAUGE_FREEDOM", raw["GAUGE_FREEDOM"]
+  )
 
   h = SquareHeader(
     format_version=fmt,
     representation=rep,
     pose_frame=raw["POSE_FRAME"],
     body_frame=raw["BODY_FRAME"],
-    gauge=gauge,
+    gauge_freedom=gauge_freedom,
     timestamp_unit=parse_enum(
       TimestampUnit, "TIMESTAMP_UNIT", raw["TIMESTAMP_UNIT"]
     ),
     algorithm=raw["ALGORITHM"],
-    algorithm_version=raw["ALGORITHM_VERSION"],
   )
 
-  if rep is Representation.GAUSSIAN_SE3:
+  if rep is Representation.GAUSSIAN:
     for k in _GAUSSIAN_REQUIRED:
       if k not in raw:
-        raise FormatError(f"missing field for gaussian_se3: {k}")
+        raise FormatError(f"missing field for gaussian: {k}")
     h.tangent_convention = parse_enum(
       TangentConvention, "TANGENT_CONVENTION", raw["TANGENT_CONVENTION"]
     )
     h.tangent_order = parse_enum(
       TangentOrder, "TANGENT_ORDER", raw["TANGENT_ORDER"]
     )
-  elif rep is Representation.ENSEMBLE_SE3:
-    for k in _ENSEMBLE_REQUIRED:
-      if k not in raw:
-        raise FormatError(f"missing field for ensemble_se3: {k}")
-    h.weighted = _bool("WEIGHTED", raw["WEIGHTED"])
+  elif rep is Representation.PARTICLES and "WEIGHT_FORMAT" in raw:
     h.weight_format = parse_enum(
       WeightFormat, "WEIGHT_FORMAT", raw["WEIGHT_FORMAT"]
     )
@@ -135,11 +124,3 @@ def parse_enum(cls, key: str, value: str):
   except ValueError as e:
     allowed = ", ".join(m.value for m in cls)
     raise FormatError(f"invalid {key}: {value!r} (allowed: {allowed})") from e
-
-
-def _bool(key: str, value: str) -> bool:
-  if value == "true":
-    return True
-  if value == "false":
-    return False
-  raise FormatError(f"{key} must be 'true' or 'false', got {value!r}")

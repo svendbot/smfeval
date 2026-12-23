@@ -22,19 +22,19 @@ index 0000000..86979ae
 --- /dev/null
 +++ b/msg/Belief.msg
 @@ -0,0 +1,13 @@
-+# Gaussian belief over SE(3) pose (converted to SQUARE gaussian_se3 offline).
++# Gaussian belief over SE(3) pose (converted to SQUARE gaussian offline).
 +# Mean:       standard ROS pose (TUM-compatible: tx, ty, tz, qx, qy, qz, qw).
 +# Covariance: 6x6 in IKFoM-native tangent space, row-major.
 +#   Position error is additive in the world frame; rotation error is a right
 +#   perturbation. bag_to_square.py converts to SQUARE right_perturbation.
 +#   TANGENT_ORDER:      translation_rotation  (pos at [0..2], rot at [3..5])
 +#   ROTATION_PARAM:     axis_angle
-+# gauge: which DoF the algorithm pinned by initialization
-+#        ('fixed' | 'se3' | 'gravity_yaw' | 'sim3'). Set by the publishing node.
++# gauge_freedom: what the filter chose freely ('none' | 'position_yaw' |
++#        'position_orientation' | 'position_orientation_scale').
 +Header header
 +geometry_msgs/Pose pose
 +float64[36] covariance
-+string gauge
++string gauge_freedom
 diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 index fc41408..a29b248 100644
 --- a/src/laserMapping.cpp
@@ -52,7 +52,7 @@ index fc41408..a29b248 100644
  
  string root_dir = ROOT_DIR;
 -string map_file_path, lid_topic, imu_topic;
-+string map_file_path, lid_topic, imu_topic, gauge;
++string map_file_path, lid_topic, imu_topic, gauge_freedom;
  
  double res_mean_last = 0.05, total_residual = 0.0;
  double last_timestamp_lidar = 0, last_timestamp_imu = -1.0;
@@ -77,7 +77,7 @@ index fc41408..a29b248 100644
 +    for (int i = 0; i < 6; i++)
 +        for (int j = 0; j < 6; j++)
 +            beliefMsg.covariance[i*6 + j] = P(i, j);
-+    beliefMsg.gauge = gauge;
++    beliefMsg.gauge_freedom = gauge_freedom;
 +    pubOdomBelief.publish(beliefMsg);
 +
      static tf::TransformBroadcaster br;
@@ -87,7 +87,7 @@ index fc41408..a29b248 100644
      nh.param<bool>("publish/scan_publish_en",scan_pub_en, true);
      nh.param<bool>("publish/dense_publish_en",dense_pub_en, true);
      nh.param<bool>("publish/scan_bodyframe_pub_en",scan_body_pub_en, true);
-+    nh.param<string>("publish/gauge", gauge, "se3");
++    nh.param<string>("publish/gauge_freedom", gauge_freedom, "position_orientation");
      nh.param<int>("max_iteration",NUM_MAX_ITERATIONS,4);
      nh.param<string>("map_file_path",map_file_path,"");
      nh.param<string>("common/lid_topic",lid_topic,"/livox/lidar");

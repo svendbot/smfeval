@@ -14,10 +14,10 @@ sequential Monte Carlo by Liu & Chen (1995):
 References:
 -----------
 Kong, A., Liu, J. S. & Wong, W. H. (1994). *Sequential imputations and
-Bayesian missing data problems*. JASA 89(425), 278–288.
+Bayesian missing data problems*. JASA 89(425), 278-288.
 
 Liu, J. S. & Chen, R. (1995). *Blind deconvolution via sequential
-imputations*. JASA 90(430), 567–576.
+imputations*. JASA 90(430), 567-576.
 """
 
 from dataclasses import dataclass

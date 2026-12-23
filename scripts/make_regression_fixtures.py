@@ -4,7 +4,7 @@
 Selection: one run per audited filter on Spires christ-church-03 (all four
 filters have runs on this sequence), rows ROW_LO..ROW_HI of traj.SQUARE
 (skipping the stationary start), with the reference TUM truncated to the matching
-timestamp span. Mechanical gates: gaussian_se3 representation, all rows
+timestamp span. Mechanical gates: gaussian representation, all rows
 finite, translation covariance SPD throughout, >= 30 s of span.
 
 The committed excerpts are derived from the Oxford Spires dataset and are
@@ -107,8 +107,8 @@ def cut_ref(t0: float, t1: float) -> list[str]:
 
 def write_fixture(name: str, run: Path, est_name: str = "est.smfeval") -> tuple:
   header, steps = load_square(run / "traj.SQUARE")
-  if header.representation is not Representation.GAUSSIAN_SE3:
-    sys.exit(f"{name}: not gaussian_se3")
+  if header.representation is not Representation.GAUSSIAN:
+    sys.exit(f"{name}: not gaussian")
   cut = steps[ROW_LO:ROW_HI]
   check_steps(cut, name)
 

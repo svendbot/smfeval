@@ -1,37 +1,34 @@
 r"""Alignment transform fitting on matched mean trajectories.
 
-Modes mirror the four GAUGE values:
+The gauge freedom of the estimate is fitted. Each case has a closed-form solution:
 
-- ``none``: identity (no DoF removed)
-- ``se3``: rigid Kabsch (1976), translation + rotation, no scale
-- ``gravity_yaw``: 2D Procrustes in xy + yaw rotation, full 3D translation
-- ``sim3``: Umeyama (1991) closed-form similarity (7 DoF)
+- ``none``: nothing.
+- ``position_yaw``: the yaw from the horizontal positions, then the translation.
+- ``position_orientation``: Kabsch (1976).
+- ``position_orientation_scale``: Umeyama (1991).
 
 References:
 -----------
 Kabsch, W. (1976). *A solution for the best rotation to relate two sets
-of vectors*. Acta Crystallographica A 32(5), 922–923.
+of vectors*. Acta Crystallographica A 32(5), 922-923.
 
 Umeyama, S. (1991). *Least-squares estimation of transformation
-parameters between two point patterns*. IEEE TPAMI 13(4), 376–380.
+parameters between two point patterns*. IEEE TPAMI 13(4), 376-380.
 """
 
 from dataclasses import dataclass
-from typing import Literal
 
 import numpy as np
 
-from smfeval.format import Gauge
+from smfeval.format import GaugeFreedom
 from smfeval.se3.lie import homogeneous
-
-AlignMode = Literal["none", "se3", "gravity_yaw", "sim3"]
 
 
 @dataclass
 class AlignmentFit:
-  mode: AlignMode
+  mode: GaugeFreedom
   transform: np.ndarray  # 4x4
-  scale: float  # 1.0 unless sim3
+  scale: float  # 1.0 unless the scale is fitted
   dof_removed: int
   residuals: np.ndarray  # per-pair Euclidean residual after alignment
 
@@ -44,51 +41,38 @@ class AlignmentFit:
     return self.transform[:3, :3]
 
 
-_DOF: dict[AlignMode, int] = {
-  "none": 0,
-  "se3": 6,
-  "gravity_yaw": 4,
-  "sim3": 7,
-}
-
-_GAUGE_TO_MODE: dict[Gauge, AlignMode] = {
-  Gauge.FIXED: "none",
-  Gauge.SE3: "se3",
-  Gauge.GRAVITY_YAW: "gravity_yaw",
-  Gauge.SIM3: "sim3",
+_DOF: dict[GaugeFreedom, int] = {
+  GaugeFreedom.NONE: 0,
+  GaugeFreedom.POSITION_YAW: 4,
+  GaugeFreedom.POSITION_ORIENTATION: 6,
+  GaugeFreedom.POSITION_ORIENTATION_SCALE: 7,
 }
 
 
-def align_mode_for_gauge(gauge: Gauge) -> AlignMode:
-  return _GAUGE_TO_MODE[gauge]
-
-
-def align_mode_for_pair(a: Gauge, b: Gauge) -> AlignMode:
-  """Mode relating two filters: the wider of their two gauge freedoms."""
-  return max(_GAUGE_TO_MODE[a], _GAUGE_TO_MODE[b], key=lambda m: _DOF[m])
+def wider_gauge_freedom(a: GaugeFreedom, b: GaugeFreedom) -> GaugeFreedom:
+  """What to fit between two filters: the larger of their gauge freedoms."""
+  return max(a, b, key=_DOF.__getitem__)
 
 
 def fit_alignment(
-  est_positions: np.ndarray, ref_positions: np.ndarray, mode: AlignMode
+  est_positions: np.ndarray, ref_positions: np.ndarray, mode: GaugeFreedom
 ) -> AlignmentFit:
-  """Fit T (and scale) so that scale·R·est + t ≈ ref for matched mean positions."""
+  """Fit T (and scale) so that ``scale * R @ est + t`` is closest to ref."""
   if est_positions.shape != ref_positions.shape:
     raise ValueError("position arrays must have identical shape")
   if est_positions.ndim != 2 or est_positions.shape[1] != 3:
     raise ValueError("expected (N, 3) position arrays")
 
-  if mode == "none":
+  if mode is GaugeFreedom.NONE:
     residuals = np.linalg.norm(est_positions - ref_positions, axis=1)
-    return AlignmentFit("none", np.eye(4), 1.0, 0, residuals)
+    return AlignmentFit(mode, np.eye(4), 1.0, 0, residuals)
 
-  if mode == "se3":
+  if mode is GaugeFreedom.POSITION_ORIENTATION:
     R, t, s = _kabsch_umeyama(est_positions, ref_positions, with_scale=False)
-  elif mode == "sim3":
+  elif mode is GaugeFreedom.POSITION_ORIENTATION_SCALE:
     R, t, s = _kabsch_umeyama(est_positions, ref_positions, with_scale=True)
-  elif mode == "gravity_yaw":
-    R, t, s = _gravity_yaw_fit(est_positions, ref_positions)
   else:
-    raise ValueError(f"unknown align mode {mode!r}")
+    R, t, s = _position_yaw_fit(est_positions, ref_positions)
 
   T = homogeneous(R, t)
   aligned = (s * (R @ est_positions.T)).T + t
@@ -99,7 +83,7 @@ def fit_alignment(
 def _kabsch_umeyama(
   src: np.ndarray, dst: np.ndarray, with_scale: bool
 ) -> tuple[np.ndarray, np.ndarray, float]:
-  """Kabsch–Umeyama. Returns R, t, s such that s·R·src + t ≈ dst.
+  """Kabsch-Umeyama. Returns R, t, s such that s * R @ src + t is closest to dst.
 
   Kabsch (1976) gives the optimal rotation; Umeyama (1991) extends it with
   a closed-form scale. With `with_scale=False` this is the rigid Kabsch
@@ -125,7 +109,7 @@ def _kabsch_umeyama(
   return R, t, s
 
 
-def _gravity_yaw_fit(
+def _position_yaw_fit(
   src: np.ndarray, dst: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, float]:
   """Closed-form: solve yaw via 2D Procrustes on (x,y), then translation in 3D."""

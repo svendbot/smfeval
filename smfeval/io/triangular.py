@@ -1,8 +1,8 @@
 """Row-major lower-triangle packing of the 6x6 tangent covariance.
 
-A SQUARE gaussian row and a covariance sidecar both store the 21 lower-triangle
-entries `c11 c21 c22 c31 ... c66` in this order. Reader, writer, and the sidecar
-loader share these two helpers so the packing cannot drift between them.
+SQUARE files and separate covariance files store the 21 entries on and below the
+diagonal, `c11 c21 c22 c31 ... c66`. Everything that reads or writes them uses
+these two functions, so the order is the same everywhere.
 """
 
 import numpy as np

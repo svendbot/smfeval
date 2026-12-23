@@ -33,9 +33,9 @@ def iter_steps(f: TextIO, header: SquareHeader) -> Iterator[Step]:
 
 
 def _iter_rows(f: TextIO, header: SquareHeader) -> Iterator[Step]:
-  if header.representation is Representation.GAUSSIAN_SE3:
+  if header.representation is Representation.GAUSSIAN:
     yield from _iter_gaussian(f, header)
-  elif header.representation is Representation.ENSEMBLE_SE3:
+  elif header.representation is Representation.PARTICLES:
     yield from _iter_ensemble(f, header)
   else:
     yield from _iter_deterministic(f, header)
@@ -95,7 +95,7 @@ def _iter_gaussian(f: TextIO, header: SquareHeader) -> Iterator[GaussianStep]:
     parts = line.split()
     if len(parts) != 29:
       raise FormatError(
-        f"row {lineno}: gaussian_se3 row has {len(parts)} fields, expected 29"
+        f"row {lineno}: gaussian row has {len(parts)} fields, expected 29"
       )
     vals = _numbers(lineno, line)
     _check_pose(lineno, vals[0], vals[1:8])
@@ -114,7 +114,7 @@ def _iter_deterministic(
     parts = line.split()
     if len(parts) != 8:
       raise FormatError(
-        f"row {lineno}: deterministic row has {len(parts)} fields, expected 8"
+        f"row {lineno}: poses_only row has {len(parts)} fields, expected 8"
       )
     vals = _numbers(lineno, line)
     _check_pose(lineno, vals[0], vals[1:8])
@@ -126,7 +126,7 @@ def _iter_deterministic(
 
 
 def _iter_ensemble(f: TextIO, header: SquareHeader) -> Iterator[EnsembleStep]:
-  weighted = bool(header.weighted)
+  weighted = header.weight_format is not None
   expected = 10 if weighted else 9
 
   current_ts_str: str | None = None
@@ -149,8 +149,9 @@ def _iter_ensemble(f: TextIO, header: SquareHeader) -> Iterator[EnsembleStep]:
     parts = line.split()
     if len(parts) != expected:
       raise FormatError(
-        f"row {lineno}: ensemble_se3 row has {len(parts)} fields, "
-        f"expected {expected}"
+        f"row {lineno}: particles row has {len(parts)} fields, "
+        f"expected {expected}; the header needs WEIGHT_FORMAT if, and only "
+        "if, the rows have a weight column"
       )
     ts_str = parts[0]
     vals = _numbers(lineno, line)

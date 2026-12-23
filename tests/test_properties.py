@@ -12,7 +12,7 @@ from hypothesis import strategies as st
 from scipy.spatial.transform import Rotation
 
 from smfeval.align import fit_alignment, propagate_step
-from smfeval.format import TangentConvention, TangentOrder
+from smfeval.format import GaugeFreedom, TangentConvention, TangentOrder
 from smfeval.io.triangular import (
   pack_lower_triangular,
   unpack_lower_triangular,
@@ -204,7 +204,7 @@ def test_fit_alignment_recovers_known_se3(pts, T_parts):
   t0, q0 = T_parts
   R0 = Rotation.from_quat(q0).as_matrix()
   ref = (R0 @ pts.T).T + t0
-  fit = fit_alignment(pts, ref, mode="se3")
+  fit = fit_alignment(pts, ref, mode=GaugeFreedom.POSITION_ORIENTATION)
   assert np.max(fit.residuals) < 1e-6
   assert np.allclose(fit.transform, homogeneous(R0, t0), atol=1e-6)
 

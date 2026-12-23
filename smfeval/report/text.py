@@ -15,7 +15,7 @@ _Z_STD = math.sqrt(1.0 - _Z_MEAN**2)
 
 
 def _fmt_int(n: int | None) -> str:
-  return f"{n:,}" if n is not None else "—"
+  return f"{n:,}" if n is not None else "n/a"
 
 
 def _fmt_pct(x: float) -> str:
@@ -69,9 +69,13 @@ def _render_sync(rep: Report) -> str:
       )
       if risk_q is not None:
         lines.append(
-          f"  Sync risk (v·Δt / σ):   median {_fmt_float(risk_q['median'], 4)},"
+          f"  Sync risk:              median {_fmt_float(risk_q['median'], 4)},"
           f" p95 {_fmt_float(risk_q['p95'], 4)},"
           f" p99 {_fmt_float(risk_q['p99'], 4)}"
+        )
+        lines.append(
+          "                          (distance moved during the gap, in stated"
+          " sigma)"
         )
         excess = s.get("risk_excess_count", 0)
         if excess:
@@ -84,7 +88,7 @@ def _render_sync(rep: Report) -> str:
     case SyncMode.INTERPOLATE_REF:
       if risk_q is not None:
         lines.append(
-          f"  GP σ (m):   median {_fmt_float(risk_q['median'], 4)},"
+          f"  Interpolation sigma (m): median {_fmt_float(risk_q['median'], 4)},"
           f" p95 {_fmt_float(risk_q['p95'], 4)},"
           f" p99 {_fmt_float(risk_q['p99'], 4)}"
         )
@@ -99,9 +103,9 @@ def _render_alignment(rep: Report) -> str:
   traj_len = a.get("trajectory_length_m")
   lines = [
     "Alignment",
-    f"  Gauge (declared):       {a.get('declared_gauge')}",
-    f"  Mode applied:           {a.get('mode')}   ({a.get('dof_removed')} DoF)",
-    f"  Fitted Δxyz:            ({t[0]:.4f}, {t[1]:.4f}, {t[2]:.4f}) m",
+    f"  Gauge freedom:          {a.get('gauge_freedom')}",
+    f"  Mode applied:           {a.get('mode')}   ({a.get('dof_removed')} degrees of freedom)",
+    f"  Fitted translation:     ({t[0]:.4f}, {t[1]:.4f}, {t[2]:.4f}) m",
   ]
   if a.get("scale", 1.0) != 1.0:
     lines.append(f"  Fitted scale:           {a['scale']:.6f}")
@@ -111,8 +115,7 @@ def _render_alignment(rep: Report) -> str:
   )
   if traj_len is not None:
     lines.append(
-      f"                          {a.get('dof_removed')} DoF removed "
-      f"over {traj_len:.0f} m of trajectory"
+      f"                          fitted over {traj_len:.0f} m of trajectory"
     )
   if a.get("dof_removed"):
     held_out = rep.poses.get("held_out", 0)
@@ -158,7 +161,7 @@ _SCORE_PRECISION = 3
 def _fmt_summary_line(label: str, s: dict, unit: str) -> list[str]:
   """Three-line TUM-style summary block for a single prequential score.
 
-  Bottom line reports the Politis–White mean block length used by the
+  The bottom line reports the Politis-White mean block length used by the
   stationary bootstrap; values much greater than 1 indicate strong
   temporal dependence in the score series.
   """
@@ -180,7 +183,7 @@ def _fmt_summary_line(label: str, s: dict, unit: str) -> list[str]:
   )
   ell = s.get("block_length", float("nan"))
   diag = (
-    f"                              block length (Politis–White):"
+    f"                              block length (Politis-White):"
     f" {_fmt_float(ell, 1)}"
   )
   return [head, body, diag]
@@ -236,22 +239,24 @@ def _render_calibration(rep: Report) -> str:
 
 def _render_calibration_split(rep: Report) -> str:
   split = rep.calibration_split or {}
-  lines = ["Log-score calibration / sharpness split (ANEES χ² verdict)"]
+  lines = ["Mean NEES (ANEES), which is 3 for an honest covariance"]
   s = (split.get("absolute") or {}).get("translation")
   if s:
     lines.append(
-      f"  translation  dof {s['dof']}  ANEES {_fmt_float(s['anees'], 3)}"
+      f"  absolute position:  ANEES {_fmt_float(s['anees'], 3)}"
       f" (median {_fmt_float(s.get('nees_median', float('nan')), 3)})"
-      f"  χ²[{_fmt_float(s['lo'], 2)}, {_fmt_float(s['hi'], 2)}]"
-      f"  → {s['verdict']}"
+      f"  accepted range [{_fmt_float(s['lo'], 2)}, {_fmt_float(s['hi'], 2)}]"
+      f"  verdict: {s['verdict']}"
     )
   windowed = split.get("windowed") or []
   if windowed:
-    lines.append("  windowed (horizon, dof-3, one-sided):")
+    lines.append(
+      "  change in position over a time window (can only show overconfidence):"
+    )
     for w in windowed:
       lines.append(
-        f"    Δt {w['window_s']:>6g}s  ANEES {_fmt_float(w['anees'], 3)}"
-        f"  → {w['verdict']}"
+        f"    {w['window_s']:>6g} s  ANEES {_fmt_float(w['anees'], 3)}"
+        f"  verdict: {w['verdict']}"
       )
   lines.append("")
   return "\n".join(lines)
@@ -303,9 +308,7 @@ def _render_student_t(st: dict) -> str:
   """Student-t sweep table, plus key=value lines for downstream parsers."""
   out: list[str] = []
   g = st["gaussian_mean_neglogp"]
-  out.append(
-    "\nStudent-t belief transform (mean proper log-score, lower=better):"
-  )
+  out.append("\nLog score under a Student-t belief (mean, lower is better):")
   out.append(f"  {'nu':>10} {'mean -log p':>14} {'delta vs Gauss':>16}")
   out.append(f"  {'inf(Gauss)':>10} {g:>14.3f} {0.0:>16.3f}")
   for r in st["sweep"]:
@@ -316,16 +319,16 @@ def _render_student_t(st: dict) -> str:
     )
   if st["heavy_tailed"]:
     out.append(
-      "  -> the errors are heavier-tailed than one Gaussian scale explains."
+      "  Result: the errors are heavier-tailed than one Gaussian scale explains."
     )
   elif st["best_nu"] is not None:
     out.append(
-      f"  -> nu*={st['best_nu']:g} scores better, but one Gaussian scale "
+      f"  Result: nu = {st['best_nu']:g} scores better, but one Gaussian scale "
       "explains the errors: the covariance has the wrong size, not the wrong "
       "shape."
     )
   else:
-    out.append("  -> no finite nu beats the Gaussian.")
+    out.append("  Result: no Student-t belief scores better than the Gaussian.")
   return "\n".join(out)
 
 
@@ -339,8 +342,8 @@ def _render_diagnoses(rep: Report) -> str:
     lines.append(f"  [{sev}] {mode}")
     lines.append(f"      {d.explanation}")
     for sig in d.signals_triggered:
-      lines.append(f"      · {sig}")
+      lines.append(f"      Measured: {sig}.")
     for act in d.recommended_actions:
-      lines.append(f"      → {act}")
+      lines.append(f"      Advice: {act}")
   lines.append("")
   return "\n".join(lines)

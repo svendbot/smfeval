@@ -1,7 +1,7 @@
 r"""No-reference pairwise calibration: score two filters against each other.
 
-Align A to B directly (Umeyama on matched translations — reference is
-never consulted), form the per-pose tangent difference :math:`d_t`, and
+Align A to B directly (Umeyama on matched translations; no reference
+is used), form the per-pose tangent difference :math:`d_t`, and
 score it under :math:`N(0, \Sigma_A + \Sigma_B)`:
 
 .. math::
@@ -33,7 +33,7 @@ detected with high power at a few hundred poses (see
 ``tests/test_power.py`` and ``tests/test_pairwise.py``).
 
 The translation slice is the default and the headline: the Umeyama fit
-uses translations only, so the rotation slice absorbs no gauge
+uses translations only, so the rotation slice absorbs no gauge_freedom
 correction and its pairwise NEES conflates calibration with the
 unaligned heading difference.
 
@@ -46,9 +46,9 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.stats import chi2
 
-from smfeval.align import align_mode_for_pair, fit_alignment, propagate_step
-from smfeval.align.fit import AlignMode
+from smfeval.align import fit_alignment, propagate_step, wider_gauge_freedom
 from smfeval.format import (
+  GaugeFreedom,
   InputError,
   Representation,
   SquareHeader,
@@ -62,10 +62,11 @@ from smfeval.se3.lie import is_positive_definite, pose_residual, trans_slice
 from smfeval.steps import GaussianStep, Step
 from smfeval.sync import match_timestamps
 
-PROPRIETY_CAVEAT = (
-  "propriety caveat: an elevated NEES_pair means at least one of the two\n"
-  "filters is overconfident, not which one. With independent errors k\n"
-  "lower-bounds the scale gap of the worse filter; shared error lowers it."
+PAIR_NOTE = (
+  "note: a high value means that at least one of the two filters is\n"
+  "overconfident, but not which one. If their errors are independent, the\n"
+  "worse filter is off by at least the factor k. Errors that both filters\n"
+  "make lower the value."
 )
 
 _CHI2_MED_3 = float(chi2.ppf(0.5, df=3))
@@ -86,7 +87,7 @@ class PairResult:
   nees: np.ndarray  # (n,) translation NEES_pair (nan where unscorable)
   nees_axis: np.ndarray  # (n, 3) per-axis NEES from diagonal variances
   log_score_mean: float  # mean pairwise Gaussian -log p (translation)
-  align_mode: AlignMode  # the wider of the two declared gauge freedoms
+  align_mode: GaugeFreedom  # the larger gauge freedom of the two
   anees: AneesResult = field(repr=False)
 
   @property
@@ -121,16 +122,16 @@ def pair_translation_nees(
 ) -> PairResult:
   """Score filter A against filter B with no reference.
 
-  A is aligned to B on matched translations, over the wider of the two
-  declared gauge freedoms, then each matched pose pair contributes a translation NEES under the summed
-  covariance. Raises :class:`PairInputError` when the inputs are not
-  two gaussian_se3 trajectories in the same frames/convention with at
+  A is aligned to B on matched translations, over the larger of their two
+  gauge freedoms. Each matched pose pair then contributes a translation NEES
+  under the summed covariance. Raises :class:`PairInputError` when the inputs are not
+  two gaussian trajectories in the same frames/convention with at
   least ``min_matched`` timestamp matches.
   """
   for name, h in (("A", header_a), ("B", header_b)):
     _require(
-      h.representation is Representation.GAUSSIAN_SE3,
-      f"pair needs gaussian_se3 inputs; {name} is {h.representation.value}",
+      h.representation is Representation.GAUSSIAN,
+      f"pair needs gaussian inputs; {name} is {h.representation.value}",
     )
   _require(
     header_a.tangent_convention == header_b.tangent_convention,
@@ -167,7 +168,7 @@ def pair_translation_nees(
   fit = fit_alignment(
     np.array([s.translation for s in a]),
     np.array([s.translation for s in b]),
-    mode=align_mode_for_pair(header_a.gauge, header_b.gauge),
+    mode=wider_gauge_freedom(header_a.gauge_freedom, header_b.gauge_freedom),
   )
   a = [
     propagate_step(

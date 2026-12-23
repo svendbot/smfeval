@@ -11,6 +11,7 @@ import pytest
 from scipy.stats import chi2
 
 from smfeval.align import fit_alignment
+from smfeval.format import GaugeFreedom
 from smfeval.report.builder import Report
 from smfeval.report.diagnostics import FailureMode, diagnose
 from smfeval.scoring import bias_variance, relative_calibration
@@ -115,7 +116,14 @@ def _alignment(rng, mode, n_fit: int, rho: float, sigma=0.05):
   return predicted / sigma, np.median(err) / sigma
 
 
-@pytest.mark.parametrize("mode", ["se3", "gravity_yaw", "sim3"])
+@pytest.mark.parametrize(
+  "mode",
+  [
+    GaugeFreedom.POSITION_ORIENTATION,
+    GaugeFreedom.POSITION_YAW,
+    GaugeFreedom.POSITION_ORIENTATION_SCALE,
+  ],
+)
 @pytest.mark.parametrize("rho", [0.0, 0.9])
 def test_alignment_error_is_predicted(mode, rho):
   rng = np.random.default_rng(7)
@@ -134,22 +142,28 @@ def _warned(ratio: float, held_out: int) -> bool:
 def test_a_short_prefix_is_warned_about_and_a_full_fit_is_not(rho):
   """A 100-pose prefix makes honest filters look wrong 99-100% of the time."""
   rng = np.random.default_rng(8)
-  prefix = [_alignment(rng, "se3", 100, rho)[0] for _ in range(60)]
-  full = [_alignment(rng, "se3", 1000, rho)[0] for _ in range(60)]
+  prefix = [
+    _alignment(rng, GaugeFreedom.POSITION_ORIENTATION, 100, rho)[0]
+    for _ in range(60)
+  ]
+  full = [
+    _alignment(rng, GaugeFreedom.POSITION_ORIENTATION, 1000, rho)[0]
+    for _ in range(60)
+  ]
   assert all(_warned(r, 100) for r in prefix)
   assert np.mean([_warned(r, 0) for r in full]) < 0.1
 
 
 def test_alignment_sigma_edge_cases():
   line = np.column_stack([np.arange(20.0), np.zeros(20), np.zeros(20)])
-  none = fit_alignment(line, line, "none")
+  none = fit_alignment(line, line, GaugeFreedom.NONE)
   assert np.all(alignment_sigma(none, line, line, line) == 0.0)
   # a straight line leaves the roll about it free
   noisy = line + 0.01 * np.random.default_rng(9).normal(size=line.shape)
-  fit = fit_alignment(line, noisy, "se3")
+  fit = fit_alignment(line, noisy, GaugeFreedom.POSITION_ORIENTATION)
   off_axis = line + [0.0, 5.0, 0.0]
   assert np.all(alignment_sigma(fit, line, noisy, off_axis) > 1e3)
-  one = fit_alignment(line[:1], line[:1], "se3")
+  one = fit_alignment(line[:1], line[:1], GaugeFreedom.POSITION_ORIENTATION)
   assert np.isinf(alignment_sigma(one, line[:1], line[:1], line)).all()
 
 

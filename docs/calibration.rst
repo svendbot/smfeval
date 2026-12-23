@@ -1,101 +1,105 @@
 Calibration
 ===========
 
-Calibration checks ask a different question from the proper scores: not "is the
-belief sharp and accurate?" but "is the stated uncertainty the right size?" A
-sharp, over-confident filter scores well on CRPS yet fails here. These are the
-headline diagnostics — NEES and coverage — plus the no-reference pairwise
-route.
+A filter is calibrated if its errors are as large as its covariance says. A filter
+whose errors are larger is overconfident; one whose errors are smaller is
+underconfident. A filter can have small errors and still be overconfident, so
+calibration has to be checked separately from accuracy.
 
-NEES and the calibration verdict
---------------------------------
+NEES
+----
 
-The normalised estimation error squared is the error measured in the belief's
-own covariance,
+The normalized estimation error squared (NEES) of a pose is
 
 .. math::
 
    \mathrm{NEES} = e^\top \Sigma^{-1} e,
 
-i.e. how many sigma the error is, squared. Under a honest translation
-covariance it follows a :math:`\chi^2_3` law, whose median is **2.366**. The
-``smfeval nees`` verb summarises the per-pose series into three lines:
+where :math:`e` is the position error and :math:`\Sigma` is the :math:`3 \times 3`
+position covariance that the filter states. It is the squared error measured in
+stated standard deviations. If the covariance is right, NEES follows a chi-squared
+distribution with 3 degrees of freedom, which has mean 3 and median 2.37.
 
-- **median NEES** — much larger than 2.37 means over-confident (covariance too
-  tight); much smaller means conservative (too loose).
-- **scale gap** :math:`k = \operatorname{median}\mathrm{NEES} / 2.366` — the
-  factor by which the covariance is too tight; per axis that is
-  :math:`\sqrt{k}` (variance versus standard deviation).
-- **coverage** — the fraction of poses whose reference lands inside the nominal
-  (e.g. 90%) credible ellipsoid. A calibrated belief hits the nominal level.
+``smfeval nees`` prints three lines:
 
-The qualitative verdict comes from **ANEES**, the mean NEES, tested against a
-two-sided :math:`\chi^2` consistency interval to print ``optimistic`` /
-``consistent`` / ``conservative``. Consecutive poses share their drift, so the
-interval is built on the effective sample size :math:`n / \tau`, with
-:math:`\tau` the autocorrelation time of the NEES series; treating the poses as
-independent would call an honest but drifting filter miscalibrated about half
-the time. Overlapping relative windows also share poses, which
-:math:`\tau` accounts for at the lag where one window ends and another starts.
-The mean is outlier-dominated, so comparing it
-with the median shows whether the gap is uniform or carried by a few poses; see
-``tail_ratio`` in :doc:`diagnostics`.
+- **Median NEES.** Far above 2.37, the filter is overconfident. Far below, it is
+  underconfident.
+- **Covariance scale gap** :math:`k`, the median NEES divided by 2.37. Multiplying
+  the covariance by :math:`k` would give the median its right value. The standard
+  deviation on each axis is off by :math:`\sqrt{k}`.
+- **Coverage**: how often the reference lies inside the 90% region that the filter
+  states. It should be 90%.
 
-No-reference pairwise NEES
---------------------------
+The verdict
+-----------
 
-``smfeval pair`` scores two filters against each other with no reference
-consulted. Filter A is aligned to filter B, over the wider
-of the two declared gauge freedoms, and their difference
-:math:`d = \hat t_A - \hat t_B` is scored under the summed covariances,
+The verdict comes from the mean NEES, called ANEES. It is ``optimistic`` if the
+mean is above the range that a calibrated filter would give, ``conservative`` if
+it is below, and ``consistent`` otherwise.
+
+The range depends on how many independent poses there are. Consecutive poses have
+similar errors, so there are far fewer independent poses than poses. ``smfeval``
+estimates that number from how fast the NEES changes over time. If it treated all
+poses as independent, it would reject an honest filter whose errors drift about
+half the time.
+
+A few very large errors can dominate the mean, but not the median. Comparing the
+two shows whether all poses are affected or only some; see ``tail_ratio`` in
+:doc:`diagnostics`.
+
+Comparing two filters without a reference
+-----------------------------------------
+
+``smfeval pair`` scores two filters against each other. It aligns filter A to
+filter B and computes
 
 .. math::
 
    \mathrm{NEES}_\mathrm{pair} = d^\top (\Sigma_A + \Sigma_B)^{-1} d,
 
-again :math:`\chi^2_3` under honest, independent beliefs. An elevated value means
-**at least one** of the filters is over-confident, not which one: an understated
-:math:`\Sigma_B` raises the statistic exactly as an understated
-:math:`\Sigma_A` does. With independent errors the pairwise :math:`k` is a
-weighted average of the two filters' own scale gaps and is therefore a **lower
-bound on the worse one**. The form drops the cross-covariance :math:`C_{AB}`;
-positively correlated (common-mode) error only lowers the statistic further,
-while negatively correlated error would break the bound.
+where :math:`d` is the difference between the two positions, and :math:`\Sigma_A`
+and :math:`\Sigma_B` are the covariances the filters state. If both covariances are
+right and the errors are independent, this has the same distribution as the NEES
+above.
 
-Coverage and standardised residuals
------------------------------------
+A value that is too high means that **at least one** of the filters is
+overconfident. It does not say which. The scale gap :math:`k` of the pair is then a
+weighted average of the two filters' own gaps, so the worse filter is off by at
+least that much.
 
-Coverage is the fraction of poses whose reference lands inside the nominal
-:math:`1-\alpha` credible ellipsoid, :math:`e^\top \Sigma_t^{-1} e \le
-\chi^2_{3,\,1-\alpha}`. For independent poses under a calibrated belief the hit
-count is Binomial, so the report tests the realised rate with a **two-sided
-binomial p-value** (``coverage_p``) on the effective sample size (``n_eff``). A small p-value with coverage *below*
-nominal reads over-confident; below nominal but not significant usually just
-means the trajectory is short.
+Errors that both filters make cancel in the difference, which lowers the value. A
+normal value therefore does not show that both are calibrated. If the errors tend
+to have opposite signs, the value can be too high for calibrated filters.
 
-The standardised translation z-score (mean and std of
-:math:`\lVert L^{-1} e\rVert / \sqrt{3}`, with :math:`\Sigma_t = LL^\top`) is
-reported alongside. It is a scaled :math:`\chi_3`, so a calibrated filter shows
-mean **0.92** and std **0.39**; larger reads over-confident, smaller
-conservative.
+Coverage
+--------
 
-A pose whose covariance is not positive definite has no NEES. Such poses are
-left out of every score, and the verdict says how many.
+Coverage is the fraction of poses for which the reference lies inside the region
+that should hold it with a given probability, 90% by default (``smfeval
+score --alpha`` changes it). The report tests the difference from that probability with a binomial
+test, using the number of independent poses (``n_eff``). A small p-value
+(``coverage_p``) means the difference is unlikely to be chance. On a short
+trajectory, even a large difference may not be significant.
 
-.. note::
+Z-score
+-------
 
-   NEES, coverage, and the log score use the body-frame residual
-   :math:`\log(T_\mathrm{est}^{-1} T_\mathrm{ref})`. A ``left_perturbation``
-   covariance is first mapped to that tangent by the adjoint, which describes
-   the same belief exactly, so the result depends neither on the convention a
-   filter publishes in nor on where the world origin lies.
+The z-score of a pose is :math:`\sqrt{\mathrm{NEES} / 3}`, the error in stated
+standard deviations per axis. A calibrated filter has mean 0.92 and standard
+deviation 0.39. Larger values mean the filter is overconfident.
 
-Ensemble diagnostics
---------------------
+Poses that cannot be scored
+---------------------------
 
-For particle/ensemble filters the report adds the effective sample size per
-step, :math:`N_\mathrm{eff} = 1 / \sum_i w_i^2`, and the fraction of steps in
-degeneracy (:math:`N_\mathrm{eff} < N/10`). A low :math:`N_\mathrm{eff}` means
-the weighted belief is effectively a handful of particles, so its scores are
-unreliable regardless of the numbers — read this before trusting an ensemble
-filter's scores.
+If a covariance is not positive definite, it does not describe an uncertainty, and
+the pose has no NEES. Such poses are left out of every score, and the report says
+how many there are.
+
+Particle filters
+----------------
+
+For particles, the report also gives the effective number of particles,
+:math:`1 / \sum_i w_i^2`, where :math:`w_i` are the weights scaled to sum to 1. It
+is the number of equally weighted particles that would carry the same information.
+If it is below a tenth of the number of particles, a few particles stand for the
+whole uncertainty, and the scores at that time are unreliable.

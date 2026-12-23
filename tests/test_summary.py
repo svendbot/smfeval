@@ -78,7 +78,7 @@ def test_pw_block_length_grows_with_autocorrelation():
   low = politis_white_block_length(ar1(rng, 2000, 0.0))
   high = politis_white_block_length(ar1(rng, 2000, 0.9))
   assert high > 3.0 * low, (
-    f"high ρ should give a larger block: low={low}, high={high}"
+    f"high rho should give a larger block: low={low}, high={high}"
   )
 
 
@@ -88,7 +88,7 @@ def test_pw_block_length_handles_constant_series():
 
 def test_pw_block_length_heavy_autocorrelation_no_indexerror():
   """Regression: with strong autocorrelation, k_star can land above
-  M_max/2, so M = 2·k_star exceeds M_max — and the autocovariance lookup
+  M_max/2, so M = 2*k_star exceeds M_max — and the autocovariance lookup
   R[|ks|] indexes past the precomputed array, raising IndexError.
   Deterministically triggered by n=1000, rho=0.9, seed=0.
   """
@@ -114,7 +114,7 @@ def test_block_bootstrap_ci_widens_with_autocorrelation():
 
 
 def test_block_bootstrap_matches_iid_on_white_noise():
-  """When PW estimates ℓ ≈ 1, the stationary bootstrap should produce a CI
+  """When PW estimates ℓ close to 1, the stationary bootstrap should produce a CI
   similar to the iid bootstrap (no autocorrelation to account for)."""
   rng = np.random.default_rng(3)
   x = rng.normal(size=1000)

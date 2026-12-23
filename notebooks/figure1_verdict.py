@@ -10,7 +10,7 @@
 # dependencies are numpy and scipy.
 
 # %%
-# %pip install -q "smfeval>=0.4"
+# %pip install -q "git+https://github.com/svendbot/smfeval"
 
 # %%
 import gzip
@@ -59,7 +59,6 @@ import json
 import numpy as np
 
 from smfeval.align import (
-  align_mode_for_gauge,
   apply_body_transform,
   fit_alignment,
   propagate_step,
@@ -75,7 +74,7 @@ from smfeval.sync import match_timestamps
 header, raw = load_square(Path("est.SQUARE"))
 est = [s for s in raw if isinstance(s, GaussianStep)]
 if len(est) != len(raw):
-  raise ValueError("figure expects an all-gaussian_se3 estimate")
+  raise ValueError("figure expects an all-gaussian estimate")
 _, ref = load_tum(Path("ref.tum"), pose_frame="world", body_frame="lidar")
 order = header.tangent_order or TangentOrder.TRANS_ROT
 
@@ -88,7 +87,7 @@ est = [
   for s in est
 ]
 
-# match timestamps, align under the declared gauge, score each pose
+# match timestamps, align over the gauge freedom, score each pose
 m = match_timestamps(
   np.array([s.timestamp for s in est]),
   np.array([s.timestamp for s in ref]),
@@ -100,7 +99,7 @@ ref_q = np.array([ref[j].quat_xyzw for j in m.ref_indices])
 fit = fit_alignment(
   np.array([s.translation for s in matched]),
   ref_t,
-  mode=align_mode_for_gauge(header.gauge),
+  mode=header.gauge_freedom,
 )
 aligned = [
   propagate_step(

@@ -62,12 +62,12 @@ def _run(
   files = [
     (
       tmp_path / "est.SQUARE",
-      square_header(Representation.GAUSSIAN_SE3, tangent_convention=convention),
+      square_header(Representation.GAUSSIAN, tangent_convention=convention),
       est,
     ),
     (
       tmp_path / "ref.SQUARE",
-      square_header(Representation.DETERMINISTIC),
+      square_header(Representation.POSES_ONLY),
       ref,
     ),
   ]
@@ -126,7 +126,7 @@ def test_nees_does_not_depend_on_origin_or_unit(
   assert got == pytest.approx(want, rel=1e-6)
 
 
-@pytest.mark.parametrize("align", ["none", "se3"])
+@pytest.mark.parametrize("align", ["none", "position_orientation"])
 def test_left_nees_stays_honest_far_from_the_origin(tmp_path, capsys, align):
   """The raw left block turned a tiny alignment rotation into ANEES 40."""
   v = _run(

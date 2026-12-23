@@ -14,10 +14,10 @@ obtained by indexing the residual and covariance with
 
 References:
 -----------
-Good, I. J. (1952). *Rational decisions*. JRSS B 14(1), 107–114.
+Good, I. J. (1952). *Rational decisions*. JRSS B 14(1), 107-114.
 
 Gneiting, T. & Raftery, A. E. (2007). *Strictly proper scoring rules,
-prediction, and estimation*. JASA 102(477), 359–378.
+prediction, and estimation*. JASA 102(477), 359-378.
 """
 
 from collections.abc import Sequence
@@ -88,7 +88,7 @@ class ScoreComponents:
 
   ``calibration`` is :math:`\tfrac12` the NEES (``nees`` exposed raw, since
   :math:`\mathbb{E}[\text{NEES}]=d` under a calibrated belief gives it a
-  Σ-independent reference the raw score lacks); ``sharpness`` is the
+  reference that does not depend on the covariance, which the log score lacks); ``sharpness`` is the
   log-volume penalty. ``log_score == calibration + sharpness``. All three are
   ``inf`` when :math:`\Sigma` is not positive definite.
   """
@@ -148,7 +148,7 @@ def gaussian_log_score_components(
 
   Same residual/covariance as :func:`gaussian_log_score`; this variant exposes
   the two additive components so attribution can read the calibration term
-  (graded, χ²-referenced) while the raw score remains the proper headline.
+  on its own. The log score itself is the proper score.
   """
   xi = pose_residual(
     step.translation,
@@ -219,10 +219,8 @@ def student_t_neg_log_density(
   The t scale matrix is :math:`S=\Sigma\,(\nu-2)/\nu` (needs :math:`\nu>2`), so
   the belief keeps the published second moment but has heavier tails; the
   Gaussian is the :math:`\nu\to\infty` limit. The Mahalanobis term enters as
-  :math:`\tfrac{\nu+d}{2}\log(1+m/\nu)` — logarithmic in :math:`m`, so a tail
-  outlier contributes :math:`\sim\log m` instead of :math:`m` (bounded
-  influence). This is the score-side analogue of a robust (Student-t) likelihood
-  — `do(robust likelihood)` evaluated on the published belief, no filter re-run.
+  :math:`\tfrac{\nu+d}{2}\log(1+m/\nu)`, which grows with the logarithm of
+  :math:`m`, so a single large error counts for much less than under a Gaussian.
   Returns ``inf`` for non-PD ``cov``.
   """
   nees, _, sharpness = batched_score_components(xi[None], cov[None])
@@ -285,7 +283,7 @@ def student_t_logscore_sweep(
 
 @dataclass
 class AneesResult:
-  r"""Average-NEES consistency test against the two-sided χ² interval.
+  r"""Test whether the mean NEES (ANEES) is what an honest covariance gives.
 
   For ``n`` independent NEES values each :math:`\sim\chi^2_d` under a calibrated
   belief, :math:`n\cdot\text{ANEES}\sim\chi^2_{nd}`, giving the acceptance
@@ -294,9 +292,10 @@ class AneesResult:
   interval is far too narrow. The interval therefore uses
   :math:`n_\mathrm{eff} = n/\tau` in place of ``n``, with :math:`\tau` the
   autocorrelation time of the NEES series (which must be in time order).
-  ``anees > hi`` ⇒ ``optimistic`` (over-confident: error exceeds Σ);
-  ``anees < lo`` ⇒ ``conservative`` (under-confident: Σ too large);
-  otherwise ``consistent``. Non-finite NEES values (non-PD Σ) are dropped.
+
+  The verdict is ``optimistic`` above the interval (the error is larger than the
+  covariance allows), ``conservative`` below it, and ``consistent`` inside. Poses
+  whose covariance is not positive definite have no finite NEES and are dropped.
   """
 
   anees: float
@@ -318,7 +317,7 @@ class AneesResult:
 def anees_consistency(
   nees_values: np.ndarray, dof: int, alpha: float = 0.05, overlap: int = 0
 ) -> AneesResult:
-  r"""Two-sided χ² consistency verdict for a sequence of per-step NEES values.
+  r"""Test the mean of a series of NEES values; see :class:`AneesResult`.
 
   ``overlap`` is the lag at which values share a pose, for overlapping windows
   (see :func:`smfeval.scoring.summary.autocorrelation_time`).

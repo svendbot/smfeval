@@ -6,7 +6,7 @@ import numpy as np
 from smfeval.format import (
   FORMAT_VERSION,
   FormatError,
-  Gauge,
+  GaugeFreedom,
   Representation,
   SquareHeader,
   TangentConvention,
@@ -19,9 +19,9 @@ from smfeval.io.reader import iter_steps
 from smfeval.io.triangular import unpack_lower_triangular
 from smfeval.steps import DeterministicStep, GaussianStep, Step
 
-# sidecar covariance rows: timestamp + 21 lower-triangle entries
-_SIDECAR_FIELDS = 22
-_SIDECAR_ATOL_S = 1e-6
+# a covariance file row is a timestamp and 21 covariance entries
+_COV_FILE_FIELDS = 22
+_COV_FILE_ATOL_S = 1e-6
 
 
 def _scan_head(path: Path) -> tuple[bool, list[str]]:
@@ -40,15 +40,12 @@ def _scan_head(path: Path) -> tuple[bool, list[str]]:
 
 
 def looks_like_tum(path: Path) -> bool:
-  """Detect bare-TUM trajectory files (no ``#%FORMAT`` header).
-
-  Matches the CLI help: reference may be smfeval or TUM.
-  """
+  """True if the file has no ``#%FORMAT`` header, as TUM files do not."""
   return not _scan_head(path)[0]
 
 
 def sniff_tum_columns(path: Path) -> int:
-  """Field count of the first data row of a header-less trajectory file."""
+  """Field count of the first data row of a trajectory file without a header."""
   return len(_scan_head(path)[1])
 
 
@@ -63,23 +60,22 @@ def load_tum(
   return header, steps
 
 
-def _escape_hatch_header(
+def _gaussian_header(
   pose_frame: str,
   body_frame: str,
   tangent_convention: TangentConvention,
   tangent_order: TangentOrder,
-  gauge: Gauge,
+  gauge_freedom: GaugeFreedom,
   algorithm: str,
 ) -> SquareHeader:
   return SquareHeader(
     format_version=FORMAT_VERSION,
-    representation=Representation.GAUSSIAN_SE3,
+    representation=Representation.GAUSSIAN,
     pose_frame=pose_frame,
     body_frame=body_frame,
-    gauge=gauge,
+    gauge_freedom=gauge_freedom,
     timestamp_unit=TimestampUnit.SECONDS,
     algorithm=algorithm,
-    algorithm_version="0",
     tangent_convention=tangent_convention,
     tangent_order=tangent_order,
   )
@@ -92,42 +88,46 @@ def load_tum_gaussian(
   body_frame: str,
   tangent_convention: TangentConvention = TangentConvention.RIGHT,
   tangent_order: TangentOrder = TangentOrder.TRANS_ROT,
-  gauge: Gauge = Gauge.SE3,
+  gauge_freedom: GaugeFreedom = GaugeFreedom.POSITION_ORIENTATION,
 ) -> tuple[SquareHeader, list[GaussianStep]]:
-  """Load a wide-TUM file: header-less rows of ``t x y z qx qy qz qw`` plus
-  the 21 row-major lower-triangle entries of the 6x6 tangent covariance.
+  """Load a TUM file with the covariance in the same rows.
 
-  Byte-compatible with a SQUARE gaussian_se3 body; the frame and tangent
-  metadata that the missing header would carry comes from the keyword
-  arguments instead.
-  """  # noqa: D205
-  header = _escape_hatch_header(
-    pose_frame, body_frame, tangent_convention, tangent_order, gauge, "tum+cov"
+  Each row holds the 8 TUM columns, then the 21 covariance entries in the
+  order of :mod:`smfeval.io.triangular`. The file has no header, so the
+  arguments supply the frames and the covariance convention.
+  """
+  header = _gaussian_header(
+    pose_frame,
+    body_frame,
+    tangent_convention,
+    tangent_order,
+    gauge_freedom,
+    "tum+cov",
   )
   with path.open(encoding="utf-8-sig") as f:
     steps = cast("list[GaussianStep]", list(iter_steps(f, header)))
   return header, steps
 
 
-def _sidecar_enum(cls, line: str):
-  """Parse a ``#%KEY value`` sidecar line into an enum member."""
+def _cov_file_enum(cls, line: str):
+  """Parse a ``#%KEY value`` line of a covariance file into an enum member."""
   key, _, value = line[2:].partition(" ")
   return parse_enum(cls, key, value.strip())
 
 
-def load_cov_sidecar(
+def load_covariance_file(
   path: Path,
 ) -> tuple[
   np.ndarray, np.ndarray, TangentConvention | None, TangentOrder | None
 ]:
-  """Read a sidecar covariance file for a bare-TUM estimate.
+  """Read the covariances that belong to a TUM file.
 
-  Rows are ``timestamp c11 c21 c22 c31 ... c66`` (22 fields): the row-major
-  lower triangle of the 6x6 tangent covariance, identical packing to SQUARE
-  gaussian rows. ``#`` comments are allowed; optional header lines
-  ``#%TANGENT_CONVENTION <v>`` / ``#%TANGENT_ORDER <v>`` override the CLI
-  defaults. Returns (timestamps (n,), covariances (n, 6, 6), convention
-  override, order override).
+  Rows are ``timestamp c11 c21 c22 c31 ... c66`` (22 fields), with the
+  covariance entries in the order of :mod:`smfeval.io.triangular`. Lines that
+  start with ``#`` are comments, except ``#%TANGENT_CONVENTION <value>`` and
+  ``#%TANGENT_ORDER <value>``, which state the convention of the file. Returns
+  timestamps (n,), covariances (n, 6, 6), and the stated convention and order,
+  each None if the file does not state it.
   """
   ts: list[float] = []
   covs: list[np.ndarray] = []
@@ -138,27 +138,29 @@ def load_cov_sidecar(
     if not s:
       continue
     if s.startswith("#%TANGENT_CONVENTION"):
-      convention = _sidecar_enum(TangentConvention, s)
+      convention = _cov_file_enum(TangentConvention, s)
       continue
     if s.startswith("#%TANGENT_ORDER"):
-      order = _sidecar_enum(TangentOrder, s)
+      order = _cov_file_enum(TangentOrder, s)
       continue
     if s.startswith("#"):
       continue
     parts = s.split()
-    if len(parts) != _SIDECAR_FIELDS:
+    if len(parts) != _COV_FILE_FIELDS:
       raise FormatError(
-        f"covariance sidecar row has {len(parts)} fields, expected "
-        f"{_SIDECAR_FIELDS} (timestamp + 21 lower-triangle entries)"
+        f"covariance file row has {len(parts)} fields, expected "
+        f"{_COV_FILE_FIELDS} (a timestamp and 21 covariance entries)"
       )
     try:
       vals = [float(p) for p in parts]
     except ValueError as e:
-      raise FormatError(f"non-numeric value in sidecar row: {s!r}") from e
+      raise FormatError(
+        f"non-numeric value in covariance file row: {s!r}"
+      ) from e
     ts.append(vals[0])
     covs.append(unpack_lower_triangular(vals[1:]))
   if not ts:
-    raise FormatError(f"covariance sidecar {path} has no data rows")
+    raise FormatError(f"covariance file {path} has no data rows")
   return np.asarray(ts), np.stack(covs), convention, order
 
 
@@ -167,25 +169,25 @@ def attach_covariances(
   ts: np.ndarray,
   covs: np.ndarray,
   *,
-  atol: float = _SIDECAR_ATOL_S,
+  atol: float = _COV_FILE_ATOL_S,
 ) -> list[GaussianStep]:
-  """Attach sidecar covariances to TUM poses, matched 1:1 by timestamp.
+  """Pair each TUM pose with the covariance in the same position.
 
-  The sidecar must cover every pose exactly (within ``atol`` seconds) —
-  covariance attachment is identity-critical, so there is no silent
-  nearest-neighbour fallback.
+  The timestamps of a pair may differ by at most ``atol`` seconds. A larger
+  difference is an error, because the pose would be scored against the
+  covariance of another pose.
   """
   if len(steps) != ts.size:
     raise FormatError(
-      f"covariance sidecar has {ts.size} rows for {len(steps)} poses; "
-      "they must match 1:1"
+      f"covariance file has {ts.size} rows for {len(steps)} poses; "
+      "it needs one row per pose"
     )
   out: list[GaussianStep] = []
   for s, t, cov in zip(steps, ts, covs, strict=True):
     if abs(s.timestamp - t) > atol:
       raise FormatError(
-        f"sidecar timestamp {t!r} does not match pose timestamp "
-        f"{s.timestamp!r} (tolerance {atol} s); rows must align 1:1"
+        f"covariance file timestamp {t!r} does not match pose timestamp "
+        f"{s.timestamp!r} (tolerance {atol} s); the rows must be in the same order"
       )
     out.append(
       GaussianStep(
@@ -198,7 +200,7 @@ def attach_covariances(
   return out
 
 
-def load_tum_with_sidecar(
+def load_tum_with_covariance_file(
   path: Path,
   cov_path: Path,
   *,
@@ -206,21 +208,21 @@ def load_tum_with_sidecar(
   body_frame: str,
   tangent_convention: TangentConvention = TangentConvention.RIGHT,
   tangent_order: TangentOrder = TangentOrder.TRANS_ROT,
-  gauge: Gauge = Gauge.SE3,
+  gauge_freedom: GaugeFreedom = GaugeFreedom.POSITION_ORIENTATION,
 ) -> tuple[SquareHeader, list[GaussianStep]]:
-  """Bare-TUM poses plus a sidecar covariance file -> gaussian_se3 steps.
+  """Load TUM poses and their covariances from two files.
 
-  ``#%TANGENT_*`` header lines in the sidecar override the keyword
-  defaults (the file knows its own convention better than the caller).
+  A convention stated in the covariance file takes precedence over the
+  arguments.
   """
   _, det_steps = load_tum(path, pose_frame=pose_frame, body_frame=body_frame)
-  ts, covs, conv_override, order_override = load_cov_sidecar(cov_path)
-  header = _escape_hatch_header(
+  ts, covs, conv_override, order_override = load_covariance_file(cov_path)
+  header = _gaussian_header(
     pose_frame,
     body_frame,
     conv_override or tangent_convention,
     order_override or tangent_order,
-    gauge,
+    gauge_freedom,
     "tum+cov",
   )
   return header, attach_covariances(det_steps, ts, covs)
@@ -236,23 +238,23 @@ def load_square(path: Path) -> tuple[SquareHeader, list[Step]]:
 def load_reference(
   path: Path, *, pose_frame: str, body_frame: str | None
 ) -> tuple[SquareHeader, list[Step]]:
-  """Load a reference trajectory: SQUARE natively, or plain TUM.
+  """Load a reference trajectory from a SQUARE file or a TUM file.
 
-  A plain-TUM reference carries no frame metadata, so ``body_frame``
-  must declare it; raises :class:`FormatError` when it does not.
+  A TUM file does not state its body frame, so ``body_frame`` is required
+  for one; raises :class:`FormatError` when it is missing.
   """
   if not looks_like_tum(path):
     header, steps = load_square(path)
-    if header.representation is Representation.ENSEMBLE_SE3:
+    if header.representation is Representation.PARTICLES:
       raise FormatError(
         "the reference must have one pose per timestamp; "
-        f"{path.name} is ensemble_se3"
+        f"{path.name} is particles"
       )
     return header, steps
   if body_frame is None:
     raise FormatError(
-      "reference file is plain TUM but its body frame is not declared; "
-      "pass --ref-body-frame <name> matching the estimate's BODY_FRAME"
+      "the reference is a TUM file, which does not state its body frame; "
+      "pass --ref-body-frame <name>"
     )
   tum, dsteps = load_tum(path, pose_frame=pose_frame, body_frame=body_frame)
   return tum.to_square(), list(dsteps)
@@ -266,21 +268,20 @@ def load_estimate(
   body_frame: str | None = None,
   tangent_convention: TangentConvention = TangentConvention.RIGHT,
   tangent_order: TangentOrder = TangentOrder.TRANS_ROT,
-  gauge: Gauge = Gauge.SE3,
+  gauge_freedom: GaugeFreedom = GaugeFreedom.POSITION_ORIENTATION,
 ) -> tuple[SquareHeader, list[Step]]:
-  """Load an estimate: SQUARE natively, or the bare-TUM escape hatches.
+  """Load an estimate from a SQUARE file or a TUM file.
 
-  A header-less file may be wide TUM (29 columns: pose + the 21
-  lower-triangle covariance entries), plain TUM with a ``cov`` sidecar,
-  or plain TUM (deterministic). Either way ``body_frame`` must declare
-  what the missing header would have. Raises FormatError on
-  undeclared or unrecognized input.
+  A TUM file may have the covariance in the same rows (29 columns), in a
+  separate file ``cov``, or not at all; without one, the steps are
+  deterministic. A TUM file has no header, so ``body_frame`` is required. Raises
+  FormatError if it is missing or the columns are not recognized.
   """
   bare = looks_like_tum(path)
   ncols = sniff_tum_columns(path) if bare else 0
   if cov is not None and ncols != 8:
     raise FormatError(
-      "a covariance sidecar only applies to an 8-column TUM estimate; "
+      "--cov only applies to a TUM estimate with 8 columns; "
       f"{path.name} " + (f"has {ncols} columns" if bare else "is a SQUARE file")
     )
   if not bare:
@@ -288,8 +289,8 @@ def load_estimate(
 
   if body_frame is None:
     raise FormatError(
-      "estimate file is header-less (bare TUM) so its body frame is "
-      "unknown; pass --est-body-frame <name>"
+      "the estimate is a TUM file, which does not state its body frame; "
+      "pass --est-body-frame <name>"
     )
   if ncols == 29:
     hdr, gsteps = load_tum_gaussian(
@@ -298,30 +299,29 @@ def load_estimate(
       body_frame=body_frame,
       tangent_convention=tangent_convention,
       tangent_order=tangent_order,
-      gauge=gauge,
+      gauge_freedom=gauge_freedom,
     )
     steps: list[Step] = list(gsteps)
     return hdr, steps
   if cov is not None:  # ncols == 8, checked above
-    hdr, gsteps = load_tum_with_sidecar(
+    hdr, gsteps = load_tum_with_covariance_file(
       path,
       cov,
       pose_frame=pose_frame,
       body_frame=body_frame,
       tangent_convention=tangent_convention,
       tangent_order=tangent_order,
-      gauge=gauge,
+      gauge_freedom=gauge_freedom,
     )
     steps = list(gsteps)
     return hdr, steps
   if ncols == 8:
     tum, dsteps = load_tum(path, pose_frame=pose_frame, body_frame=body_frame)
     header = tum.to_square()
-    header.gauge = gauge
+    header.gauge_freedom = gauge_freedom
     steps = list(dsteps)
     return header, steps
   raise FormatError(
-    f"header-less estimate has {ncols} columns; expected 8 (TUM, "
-    "optionally with --cov sidecar) or 29 (TUM + 21 lower-triangle "
-    "covariance entries)"
+    f"the estimate has no SQUARE header and {ncols} columns; expected a TUM "
+    "file with 8 columns, or 29 with the covariance entries"
   )

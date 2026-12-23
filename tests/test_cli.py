@@ -8,7 +8,7 @@ from scipy.spatial.transform import Rotation
 
 from smfeval.cli.main import main
 from smfeval.format import (
-  Gauge,
+  GaugeFreedom,
   Representation,
   SquareHeader,
   WeightFormat,
@@ -21,18 +21,19 @@ from tests._factories import gauss_step, square_header
 
 
 def _gauss_header(
-  gauge: Gauge = Gauge.SE3, body_frame: str = "imu"
+  gauge_freedom: GaugeFreedom = GaugeFreedom.POSITION_ORIENTATION,
+  body_frame: str = "imu",
 ) -> SquareHeader:
   return square_header(
-    Representation.GAUSSIAN_SE3, gauge=gauge, body_frame=body_frame
+    Representation.GAUSSIAN, gauge_freedom=gauge_freedom, body_frame=body_frame
   )
 
 
 def _det_header(body_frame: str = "imu") -> SquareHeader:
   return square_header(
-    Representation.DETERMINISTIC,
+    Representation.POSES_ONLY,
     body_frame=body_frame,
-    gauge=Gauge.FIXED,
+    gauge_freedom=GaugeFreedom.NONE,
     algorithm="ref",
   )
 
@@ -55,7 +56,7 @@ def test_validate_ok(tmp_path: Path, capsys: pytest.CaptureFixture):
   rc = main(["validate", str(p)])
   out = capsys.readouterr().out
   assert rc == 0
-  assert "deterministic" in out
+  assert "poses_only" in out
   assert "2 timesteps" in out
 
 
@@ -98,12 +99,12 @@ def test_score_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixture):
 
 
 def _write_calibration_case(tmp_path: Path, scale: float) -> tuple[Path, Path]:
-  """Gaussian est (Σ from _gauss_step) with truth offset by `scale`·σ."""
+  """Gaussian est (covariance from _gauss_step) with truth offset by `scale`*sigma."""
   rng = np.random.default_rng(1)
   n = 200
   ts = np.linspace(0.0, 20.0, n)
   ref_pos = np.column_stack([ts * 0.5, np.zeros(n), np.zeros(n)])
-  # σ_t = 0.1 m (cov diag 0.01); inject N(0, (scale·σ)²) translation error.
+  # sigma_t = 0.1 m (cov diag 0.01); inject N(0, (scale*sigma)^2) translation error.
   est_pos = ref_pos + rng.normal(scale=scale * 0.1, size=ref_pos.shape)
   est_path = tmp_path / "est.SQUARE"
   ref_path = tmp_path / "ref.SQUARE"
@@ -123,7 +124,7 @@ def _write_calibration_case(tmp_path: Path, scale: float) -> tuple[Path, Path]:
 def test_calibration_flag_consistent(
   tmp_path: Path, capsys: pytest.CaptureFixture
 ):
-  # error matched to Σ (scale 1) → ANEES ≈ dof. Use a 99% interval
+  # error matched to covariance (scale 1) -> ANEES close to dof. Use a 99% interval
   # (--alpha 0.01): for calibrated data E[ANEES]=dof sits at the interval
   # centre, so a tight (90%) interval rejects ~10% of draws by construction.
   est_path, ref_path = _write_calibration_case(tmp_path, scale=1.0)
@@ -141,7 +142,7 @@ def test_calibration_flag_consistent(
   )
   out = capsys.readouterr().out
   assert rc == 0
-  assert "Log-score calibration / sharpness split" in out
+  assert "Mean NEES (ANEES)" in out
   assert "CALIBRATION_SPLIT slice=translation" in out
   # find the machine-readable translation line and check the verdict.
   line = next(
@@ -153,7 +154,7 @@ def test_calibration_flag_consistent(
 def test_calibration_flag_optimistic_when_overconfident(
   tmp_path: Path, capsys: pytest.CaptureFixture
 ):
-  # error 3× what Σ claims → over-confident → optimistic verdict.
+  # error 3x what covariance claims -> over-confident -> optimistic verdict.
   est_path, ref_path = _write_calibration_case(tmp_path, scale=3.0)
   rc = main(
     ["score", str(est_path), str(ref_path), "--align", "none", "--calibration"]
@@ -208,7 +209,7 @@ def test_consume_ref_cov_requires_interpolate(
 def test_consume_ref_cov_reduces_calibration_term(
   tmp_path: Path, capsys: pytest.CaptureFixture
 ):
-  # Dense reference at 10 Hz; est offset half a period so the GP predictive Σ_ref > 0.
+  # Dense reference at 10 Hz; est offset half a period so the GP predictive cov_ref > 0.
   rng = np.random.default_rng(2)
   n = 240
   ref_t = np.linspace(0.0, 24.0, n)
@@ -217,7 +218,7 @@ def test_consume_ref_cov_reduces_calibration_term(
   est_pos = np.column_stack([est_t * 0.5, np.zeros(n), np.zeros(n)])
   est_pos += rng.normal(
     scale=0.3, size=est_pos.shape
-  )  # over-confident (Σ tight)
+  )  # over-confident (covariance tight)
   est_path = tmp_path / "est.SQUARE"
   ref_path = tmp_path / "ref.SQUARE"
   _write(
@@ -247,14 +248,14 @@ def test_consume_ref_cov_reduces_calibration_term(
   rc = main(common + ["--consume-ref-cov"])
   consumed = _translation_anees(capsys.readouterr().out)
   assert rc == 0
-  # Folding a PSD Σ_ref into the predictive can only inflate Σ_eff ⇒ NEES drops.
+  # Folding a PSD cov_ref into the predictive can only inflate cov_eff -> NEES drops.
   assert consumed < base
 
 
 def test_ess_inflate_scales_anees(
   tmp_path: Path, capsys: pytest.CaptureFixture
 ):
-  # Σ → c·Σ with constant c=4 ⇒ NEES → NEES/4 ⇒ ANEES drops ~4×.
+  # covariance -> c*covariance with constant c=4 -> NEES -> NEES/4 -> ANEES drops ~4x.
   est_path, ref_path = _write_calibration_case(tmp_path, scale=3.0)
   cfile = tmp_path / "cfile.txt"
   cfile.write_text("# t c\n0 4.0\n30 4.0\n")  # constant c=4 over the range
@@ -433,7 +434,7 @@ def test_nees_rejects_deterministic(
   rc = main(["nees", str(p), str(g)])
   err = capsys.readouterr().err
   assert rc == 2
-  assert "gaussian_se3" in err
+  assert "gaussian" in err
 
 
 # --- pair verb ----------------------------------------------------------------
@@ -471,7 +472,7 @@ def test_pair_end_to_end_consistent(
   rc = main(["pair", str(a), str(b)])
   out = capsys.readouterr().out
   assert rc == 0
-  assert "propriety caveat" in out
+  assert "but not which one" in out
   assert "pairwise median NEES" in out
   assert "lower bound" in out
   assert "verdict: consistent" in out
@@ -514,7 +515,7 @@ def test_pair_rejects_deterministic(
   rc = main(["pair", str(a), str(b)])
   err = capsys.readouterr().err
   assert rc == 2
-  assert "gaussian_se3" in err
+  assert "gaussian" in err
 
 
 def test_pair_body_frame_mismatch_needs_transform(
@@ -599,8 +600,7 @@ def test_validate_without_strict_accepts_zero_covariance(tmp_path: Path):
 
 def _ensemble(weights: np.ndarray) -> tuple[SquareHeader, EnsembleStep]:
   header = square_header(
-    Representation.ENSEMBLE_SE3,
-    weighted=True,
+    Representation.PARTICLES,
     weight_format=WeightFormat.LINEAR,
   )
   particles = np.zeros((weights.size, 7))
@@ -800,13 +800,15 @@ def test_bad_body_frame_transform_is_an_error_not_a_traceback(
   assert "error:" in capsys.readouterr().err
 
 
-def test_cov_sidecar_with_a_square_estimate_is_rejected(tmp_path, capsys):
+def test_covariance_file_with_a_square_estimate_is_rejected(tmp_path, capsys):
   est, ref = _write_calibration_case(tmp_path, scale=1.0)
   assert main(["nees", str(est), str(ref), "--cov", str(tmp_path / "x")]) == 2
-  assert "sidecar only applies" in capsys.readouterr().err
+  assert "--cov only applies" in capsys.readouterr().err
 
 
-def test_bad_sidecar_convention_is_an_error_not_a_traceback(tmp_path, capsys):
+def test_bad_covariance_file_convention_is_an_error_not_a_traceback(
+  tmp_path, capsys
+):
   est, cov = tmp_path / "e.tum", tmp_path / "e.cov"
   est.write_text("0.0 0 0 0 0 0 0 1\n")
   cov.write_text("#%TANGENT_CONVENTION right\n")
@@ -866,7 +868,7 @@ def test_ensemble_alignment_fits_the_weighted_mean(tmp_path, capsys):
   argv = _write_ensemble_case(tmp_path, weight_on_truth=True)
   assert main([*argv, "--json"]) == 0
   rep = json.loads(capsys.readouterr().out)
-  assert rep["alignment"]["mode"] == "se3"
+  assert rep["alignment"]["mode"] == "position_orientation"
   assert abs(rep["alignment"]["translation"][2]) < 0.3
 
 
@@ -937,3 +939,17 @@ def test_ensemble_reference_is_rejected(tmp_path, capsys):
   argv = ["score", str(tmp_path / "det.SQUARE"), str(tmp_path / "ens.SQUARE")]
   assert main(argv) == 2
   assert "one pose per timestamp" in capsys.readouterr().err
+
+
+def test_help_lists_the_values_the_options_accept(capsys):
+  """argparse prints enum choices by member name, which it then rejects."""
+  for command in ("score", "nees"):
+    with pytest.raises(SystemExit):
+      main([command, "--help"])
+    out = capsys.readouterr().out
+    assert (
+      "{none,position_yaw,position_orientation,position_orientation_scale}"
+      in out
+    )
+    assert "right_perturbation" in out
+    assert "GaugeFreedom." not in out and "TangentOrder." not in out

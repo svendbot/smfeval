@@ -34,7 +34,7 @@ def interval_score(
   References:
   -----------
   Gneiting, T. & Raftery, A. E. (2007). *Strictly proper scoring rules,
-  prediction, and estimation*. JASA 102(477), 359–378.
+  prediction, and estimation*. JASA 102(477), 359-378.
   """
   width = upper - lower
   pen = 0.0

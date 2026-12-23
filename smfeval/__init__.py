@@ -1,7 +1,7 @@
 from smfeval.format import (
   FORMAT_VERSION,
   FormatError,
-  Gauge,
+  GaugeFreedom,
   Representation,
   SquareHeader,
   TangentConvention,
@@ -14,7 +14,7 @@ from smfeval.format import (
 __all__ = [
   "FORMAT_VERSION",
   "FormatError",
-  "Gauge",
+  "GaugeFreedom",
   "Representation",
   "SquareHeader",
   "TangentConvention",

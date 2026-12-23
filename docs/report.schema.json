@@ -40,7 +40,7 @@
     },
     "ensemble": {
       "type": ["object", "null"],
-      "description": "Ensemble diagnostics (ensemble_se3 input only), else null."
+      "description": "Ensemble diagnostics (particles input only), else null."
     },
     "scores": {
       "type": "object",

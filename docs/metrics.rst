@@ -1,40 +1,31 @@
 Metrics and how to read them
 ============================
 
-``smfeval`` scores the **translation** marginal of a filter's predictive pose
-belief and reports a handful of numbers, each measuring a different property of
-that belief. This page explains what every number means, the equation behind
-it, its units, and which way is "good", so you can act on the value rather than
-trust it.
+``smfeval`` compares the uncertainty that a SLAM system states with the error it
+makes. The uncertainty is a covariance for each pose, or a set of particles. This
+documentation calls the pose and its uncertainty together the *belief*.
 
 What is scored
 --------------
 
-A *belief* is the filter's one-step-ahead predictive pose distribution: a mean
-and a covariance for a Gaussian filter, or weighted particles for an ensemble.
-``smfeval`` scores the translation block of that belief — the estimated minus
-the reference position, :math:`e = \hat t - t_\mathrm{ref} \in \mathbb{R}^3`,
-against the :math:`3\times 3` translation covariance :math:`\Sigma` (rotation
-integrated out).
+The position is scored: the estimated position, its uncertainty, and the reference
+position at the same time.
 
-Orientation is **not** scored. A proper score on :math:`SO(3)` needs a belief
-density whose normaliser is intractable for the natural rotation families, and
-the first-order tangent approximation has not been audited, so rotation scoring
-is left to future work.
+Orientation is not scored. The scores need the probability density of the belief,
+and for rotations its normalizing constant has no simple form. Treating a rotation
+error as an ordinary vector would avoid this, but how much that distorts the scores
+has not been checked.
 
-How the numbers are produced
-----------------------------
+Which number answers which question
+-----------------------------------
 
-Each score is computed at every matched timestep against the realised
-reference position (*prequential* evaluation, Dawid 1984) and then
-aggregated. **Smaller is better unless noted.** Because the per-step series is
-autocorrelated, the aggregate carries a stationary-bootstrap interval rather
-than an iid one; the :doc:`diagnostics` page explains how to read it.
-
-The four groups below separate the *scores* (do the numbers match reality?)
-from the *calibration* checks that diagnose them, the *alignment* step that
-decides whether they are meaningful at all, and the *diagnostics* that flag
-confounders.
+- *How good is the belief overall?* The :doc:`proper_scores` reward a small error
+  and an honest uncertainty at the same time. Use them to compare filters. Smaller
+  is better.
+- *Is the uncertainty the right size?* The :doc:`calibration` checks answer this
+  for one filter, without a comparison.
+- *Can the numbers be trusted?* Every score depends on the :doc:`alignment`, and the
+  :doc:`diagnostics` report what else may have affected them.
 
 .. toctree::
    :maxdepth: 1
@@ -43,5 +34,6 @@ confounders.
    calibration
    alignment
    diagnostics
+   input_files
 
-The format and conventions are in ``SQUARE_spec.md``.
+The file format is described in ``SQUARE_spec.md``.

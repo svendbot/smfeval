@@ -1,4 +1,4 @@
-r"""Sample-based unbiased estimators for kernel scores (Gneiting & Raftery, 2007, §5).
+r"""Sample-based unbiased estimators for kernel scores (Gneiting & Raftery, 2007, section 5).
 
 Uniform code path for ensembles (native) and Gaussians (sampled): both
 end up as point clouds, then the same estimator runs.
@@ -6,7 +6,7 @@ end up as point clouds, then the same estimator runs.
 References:
 -----------
 Gneiting, T. & Raftery, A. E. (2007). *Strictly proper scoring rules,
-prediction, and estimation*. JASA 102(477), 359–378.
+prediction, and estimation*. JASA 102(477), 359-378.
 """
 
 import numpy as np
@@ -51,7 +51,7 @@ def energy_score_estimator(
 
   References:
   -----------
-  Gneiting & Raftery (2007), eqs. (21)–(22).
+  Gneiting & Raftery (2007), eqs. (21)-(22).
   """
   m = samples.shape[0]
   if m == 0:

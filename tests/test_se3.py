@@ -79,7 +79,7 @@ def test_adjoint_identity():
 
 
 def test_adjoint_property():
-  """T·exp(ξ)·T⁻¹ = exp(Ad_T · ξ)"""
+  """T*exp(xi)*T^-1 = exp(Ad_T * xi)"""
   for _ in range(10):
     T = _random_se3(RNG)
     xi = np.concatenate([RNG.normal(size=3) * 0.1, RNG.normal(size=3) * 0.1])
@@ -89,7 +89,7 @@ def test_adjoint_property():
 
 
 def test_adjoint_orders_consistent():
-  """Adjoint in rot_trans order is the [ω,ρ] permutation of the trans_rot one."""
+  """Adjoint in rot_trans order is the [omega,rho] permutation of the trans_rot one."""
   T = _random_se3(RNG)
   Ad_tr = adjoint(T, order=TangentOrder.TRANS_ROT)
   Ad_rt = adjoint(T, order=TangentOrder.ROT_TRANS)

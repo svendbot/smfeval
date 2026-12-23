@@ -13,7 +13,7 @@
 - [ ] `exporters/<filter>/UPSTREAM` — the upstream repo and commit the patch
       applies to, as `URL @ sha`
 - [ ] `exporters/<filter>/bag_to_square.py` (or equivalent) — the recorded
-      topic → SQUARE converter
+      topic to SQUARE converter
 - [ ] `exporters/<filter>/VALIDATION.md` — a validation run on a **named
       public sequence**: the exact `smfeval nees` (or `score`) command and
       its verbatim verdict block
@@ -31,4 +31,4 @@ Declared conventions (must match what the filter actually publishes):
 | `BODY_FRAME` | |
 | `TANGENT_CONVENTION` | |
 | `TANGENT_ORDER` | |
-| `GAUGE` | |
+| `GAUGE_FREEDOM` | |

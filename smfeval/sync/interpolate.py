@@ -1,20 +1,20 @@
 """Continuous-time reference interpolation via piecewise Gaussian Process on SE(3).
 
-Implements the construction of Zhang & Scaramuzza (2019), §IV.B
+Implements the construction of Zhang & Scaramuzza (2019), section IV.B
 (arXiv:1906.03996): for each query timestamp, take a local window of reference
 samples bracketing the query, choose the middle sample as ``T_ref``, express
-the surrounding poses as ``ξ_i = log(T_ref⁻¹ · T_i) ∈ se(3)``, and fit
-independent squared-exponential GPs on each of the six components of ``ξ``
-as a function of time. The predictive ``μ_ξ*`` at the query time is mapped
-back to ``T* = T_ref · Exp(μ_ξ*)``; the predictive variance ``v*`` is shared
+the surrounding poses as ``xi_i = log(inverse(T_ref) * T_i)``, and fit
+independent squared-exponential GPs on each of the six components of ``xi``
+as a function of time. The predicted mean ``m`` at the query time is mapped
+back to ``T = T_ref * Exp(m)``. The predicted variance ``v`` is shared
 across all six components (the kernel does not depend on the data), giving
-``Σ_ξ* = v* · I_6`` on the right-perturbation tangent at ``T*``.
+a right-perturbation covariance of ``v`` times the identity at ``T``.
 
 The piecewise / windowed scheme follows the paper's practical choice
-(§IV.B): "we select the segments so that the adjacent segments overlap and
+(section IV.B): "we select the segments so that the adjacent segments overlap and
 use the same hyperparameters for all segments". Defaults pick a window of
 10 reference samples around each query and use a squared-exponential kernel with
-length scale 0.1 s and unit signal variance — small enough to track local
+length scale 0.1 s and unit signal variance: small enough to track local
 curvature, large enough to smooth reference noise.
 
 Query times outside the reference range, or inside a gap between consecutive
@@ -75,7 +75,7 @@ def interpolate_ref_at(
   covariances : (Q, 6, 6) tangent-space predictive covariance in
       ``translation_rotation`` order. Same scalar variance on all six diagonal
       entries (kernel is shared across components, per the paper).
-  keep : (Q,) bool — False where the query fell outside the reference time span
+  keep : (Q,) bool, False where the query fell outside the reference time span
       ``[ref_times[0], ref_times[-1]]`` or inside a gap longer than ``max_gap_s``.
   """
   query_times = np.asarray(query_times, dtype=float)
@@ -109,7 +109,7 @@ def interpolate_ref_at(
   T_all[:, 3, 3] = 1.0
 
   # The tangent data, kernel matrix, and its Cholesky factor depend only on
-  # the window, and consecutive (sorted) queries usually share one — cache
+  # the window, and consecutive (sorted) queries usually share one, so cache
   # the last window's factorization: (lo, hi), T_ref, cho_factor, alpha.
   cache = None
 

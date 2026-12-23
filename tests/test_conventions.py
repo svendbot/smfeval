@@ -19,7 +19,7 @@ from scipy.spatial.transform import Rotation
 from smfeval.align import apply_body_transform, propagate_step
 from smfeval.cli.main import main
 from smfeval.format import (
-  Gauge,
+  GaugeFreedom,
   Representation,
   TangentConvention,
   TangentOrder,
@@ -165,7 +165,7 @@ def _case(
   convention,
   order,
   *,
-  gauge=Gauge.SE3,
+  gauge_freedom=GaugeFreedom.POSITION_ORIENTATION,
   scale=1.0,
   honest_in=None,
   unusable=slice(0, 0),
@@ -193,15 +193,15 @@ def _case(
   for s in est[unusable]:
     s.covariance = np.zeros((6, 6))
   header = square_header(
-    Representation.GAUSSIAN_SE3,
+    Representation.GAUSSIAN,
     tangent_convention=convention,
     tangent_order=order,
-    gauge=gauge,
+    gauge_freedom=gauge_freedom,
   )
   return [
     _write(tmp_path / "est.SQUARE", header, est),
     _write(
-      tmp_path / "ref.SQUARE", square_header(Representation.DETERMINISTIC), ref
+      tmp_path / "ref.SQUARE", square_header(Representation.POSES_ONLY), ref
     ),
   ]
 
@@ -213,16 +213,21 @@ def _json(capsys, *argv) -> dict:
 
 @_forms
 @pytest.mark.parametrize(
-  ("gauge", "scale"), [(Gauge.SE3, 1.0), (Gauge.SIM3, 0.5), (Gauge.SIM3, 2.0)]
+  ("gauge_freedom", "scale"),
+  [
+    (GaugeFreedom.POSITION_ORIENTATION, 1.0),
+    (GaugeFreedom.POSITION_ORIENTATION_SCALE, 0.5),
+    (GaugeFreedom.POSITION_ORIENTATION_SCALE, 2.0),
+  ],
 )
 def test_nees_calls_an_honest_filter_honest(
-  tmp_path, capsys, convention, order, gauge, scale
+  tmp_path, capsys, convention, order, gauge_freedom, scale
 ):
   files = _case(
     tmp_path,
     convention,
     order,
-    gauge=gauge,
+    gauge_freedom=gauge_freedom,
     scale=scale,
     honest_in=convention,
   )
@@ -258,7 +263,13 @@ def test_score_does_not_depend_on_how_the_belief_is_written(
   tmp_path, capsys, flags
 ):
   def scores(form) -> list[float]:
-    files = _case(tmp_path, *form, gauge=Gauge.SIM3, scale=0.5, n=300)
+    files = _case(
+      tmp_path,
+      *form,
+      gauge_freedom=GaugeFreedom.POSITION_ORIENTATION_SCALE,
+      scale=0.5,
+      n=300,
+    )
     rep = _json(
       capsys, "score", *files, "--calibration", "--rpe-window", "1", *flags
     )
@@ -294,8 +305,8 @@ def test_pair_reads_each_files_own_block_order():
       )
     return out
 
-  h = square_header(Representation.GAUSSIAN_SE3)
-  h_rt = square_header(Representation.GAUSSIAN_SE3, tangent_order=ROT_TRANS)
+  h = square_header(Representation.GAUSSIAN)
+  h_rt = square_header(Representation.GAUSSIAN, tangent_order=ROT_TRANS)
   res = pair_translation_nees(h, run(False), h_rt, run(True))
   assert res.anees.anees == pytest.approx(3.0, abs=0.6)
   assert res.k_axis == pytest.approx((1.0, 1.0, 1.0), abs=0.5)
@@ -313,9 +324,7 @@ def test_pair_does_not_depend_on_the_convention():
       runs[LEFT][side].append(GaussianStep(0.1 * k, t, r, Ad @ _COV @ Ad.T))
 
   def score(convention):
-    h = square_header(
-      Representation.GAUSSIAN_SE3, tangent_convention=convention
-    )
+    h = square_header(Representation.GAUSSIAN, tangent_convention=convention)
     a, b = runs[convention]
     return pair_translation_nees(h, a, h, b)
 

@@ -38,7 +38,6 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Ellipse
 
 from smfeval.align import (
-  align_mode_for_gauge,
   apply_body_transform,
   fit_alignment,
   propagate_step,
@@ -75,7 +74,7 @@ def load_run(tmp: Path):
   header, raw = load_square(tmp / "est.SQUARE")
   est = [s for s in raw if isinstance(s, GaussianStep)]
   if len(est) != len(raw):
-    raise ValueError("figure expects an all-gaussian_se3 estimate")
+    raise ValueError("figure expects an all-gaussian estimate")
   _, ref = load_tum(tmp / "ref.tum", pose_frame="world", body_frame="lidar")
 
   tf = json.loads((DATA / "imu_to_lidar.json").read_text())
@@ -100,13 +99,13 @@ def load_run(tmp: Path):
   ref_t = np.array([ref[j].translation for j in m.ref_indices])
   ref_q = np.array([ref[j].quat_xyzw for j in m.ref_indices])
 
-  # align under the file's declared gauge (se3 here): full Umeyama removes every
+  # align over the gauge freedom of the file (position and orientation): full Umeyama removes every
   # rigid freedom, so the residual is as small as a mean-only metric can make it.
   # Whatever NEES survives that is the belief's fault, not misalignment.
   fit = fit_alignment(
     np.array([s.translation for s in matched]),
     ref_t,
-    mode=align_mode_for_gauge(header.gauge),
+    mode=header.gauge_freedom,
   )
   aligned = [
     propagate_step(

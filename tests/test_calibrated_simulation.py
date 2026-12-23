@@ -1,4 +1,4 @@
-"""Honest beliefs must read as honest, whatever the frame, gauge, or drift.
+"""Honest beliefs must read as honest, whatever the frame, gauge freedom, or drift.
 
 Every case draws the reference *from* the published belief, so the right
 answer is known: ANEES 3, k = 1, "consistent". The poses rotate, the
@@ -12,7 +12,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from smfeval.format import (
-  Gauge,
+  GaugeFreedom,
   Representation,
   TangentConvention,
 )
@@ -138,7 +138,7 @@ def test_pair_bounds_the_worse_filter_not_filter_a():
   """
   rng = np.random.default_rng(4)
   latent = _latent(rng)
-  h = square_header(Representation.GAUSSIAN_SE3)
+  h = square_header(Representation.GAUSSIAN)
   honest = _filter(rng, latent, 0.01, 0.01)
   tight = _filter(rng, latent, 0.01, 0.0001)
   res = pair_translation_nees(h, honest, h, tight)
@@ -146,15 +146,18 @@ def test_pair_bounds_the_worse_filter_not_filter_a():
   assert 1.5 < res.k_pair < 100.0
 
 
-def test_pair_absorbs_a_declared_scale_gauge():
+def test_pair_absorbs_a_scale_freedom():
   rng = np.random.default_rng(5)
   latent = _latent(rng)
-  se3 = square_header(Representation.GAUSSIAN_SE3)
-  sim3 = square_header(Representation.GAUSSIAN_SE3, gauge=Gauge.SIM3)
+  se3 = square_header(Representation.GAUSSIAN)
+  sim3 = square_header(
+    Representation.GAUSSIAN,
+    gauge_freedom=GaugeFreedom.POSITION_ORIENTATION_SCALE,
+  )
   a = _filter(rng, latent, 0.01, 0.01, scale=0.5)
   b = _filter(rng, latent, 0.01, 0.01)
   res = pair_translation_nees(sim3, a, se3, b)
-  assert res.align_mode == "sim3"
+  assert res.align_mode == "position_orientation_scale"
   assert res.k_pair == pytest.approx(1.0, abs=0.15)
 
 

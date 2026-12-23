@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert /Odometry's pose.covariance to SQUARE gaussian_se3.
+"""Convert /Odometry's pose.covariance to SQUARE gaussian.
 
 I2EKF-LO is patched (belief-publisher.patch) to populate pose.covariance
 with the state.cov top-left 6x6 permuted from native (rot[0..2], pos[3..5])
@@ -28,10 +28,9 @@ import rosbag
 _TS = "{:.9f}"
 _V = "{:.17g}"
 
-ALGORITHM = "i2ekf_lo_belief"
-ALGORITHM_VERSION = "0"
+ALGORITHM = "i2ekf_lo"
 BODY_FRAME = "lidar"
-GAUGE = "se3"
+GAUGE_FREEDOM = "position_orientation"
 
 
 def native_to_right_perturbation(quat_xyzw, cov):
@@ -64,13 +63,12 @@ def main():
     for _, msg, _ in bag.read_messages(topics=[topic]):
       if not wrote_header:
         f.write("#%FORMAT SQUARE/0.4\n")
-        f.write("#%REPRESENTATION gaussian_se3\n")
+        f.write("#%REPRESENTATION gaussian\n")
         f.write("#%POSE_FRAME world\n")
         f.write(f"#%BODY_FRAME {BODY_FRAME}\n")
-        f.write(f"#%GAUGE {GAUGE}\n")
+        f.write(f"#%GAUGE_FREEDOM {GAUGE_FREEDOM}\n")
         f.write("#%TIMESTAMP_UNIT seconds\n")
         f.write(f"#%ALGORITHM {ALGORITHM}\n")
-        f.write(f"#%ALGORITHM_VERSION {ALGORITHM_VERSION}\n")
         f.write("#%TANGENT_CONVENTION right_perturbation\n")
         f.write("#%TANGENT_ORDER translation_rotation\n")
         wrote_header = True
@@ -85,7 +83,7 @@ def main():
       # with non-positive diagonal or non-finite values; smfeval rejects
       # the whole file on the first bad row otherwise.
       diag = [cov[k * 6 + k] for k in range(6)]
-      if any((not (d > 0.0)) for d in diag):  # NaN, ±inf, ≤0 all false
+      if any((not (d > 0.0)) for d in diag):  # also catches NaN
         continue
       cov = native_to_right_perturbation((q.x, q.y, q.z, q.w), cov)
       tri = [cov[i, j] for i in range(6) for j in range(i + 1)]

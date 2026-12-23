@@ -8,17 +8,18 @@ can make an honest filter look badly over-confident further along.
 import numpy as np
 
 from smfeval.align.fit import AlignmentFit
+from smfeval.format import GaugeFreedom
 from smfeval.scoring.summary import autocorrelation_time
 from smfeval.se3.lie import hat_so3
 
 
-def _jacobian(points: np.ndarray, mode: str) -> np.ndarray:
+def _jacobian(points: np.ndarray, mode: GaugeFreedom) -> np.ndarray:
   """d(position)/d(alignment) at centred points, (n, 3, dof)."""
   rot = -np.array([hat_so3(p) for p in points])
   columns = {
-    "se3": [rot],
-    "gravity_yaw": [rot[:, :, 2:]],
-    "sim3": [rot, points[:, :, None]],
+    GaugeFreedom.POSITION_ORIENTATION: [rot],
+    GaugeFreedom.POSITION_YAW: [rot[:, :, 2:]],
+    GaugeFreedom.POSITION_ORIENTATION_SCALE: [rot, points[:, :, None]],
   }[mode]
   eye = np.broadcast_to(np.eye(3), (len(points), 3, 3))
   return np.concatenate([eye, *columns], axis=2)

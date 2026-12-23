@@ -17,16 +17,16 @@ def _timestamp(seconds: float, header: SquareHeader) -> str:
 
 def write_step(f: TextIO, step: Step, header: SquareHeader) -> None:
   if isinstance(step, GaussianStep):
-    if header.representation is not Representation.GAUSSIAN_SE3:
-      raise ValueError("GaussianStep requires gaussian_se3 header")
+    if header.representation is not Representation.GAUSSIAN:
+      raise ValueError("GaussianStep requires gaussian header")
     _write_gaussian(f, step, header)
   elif isinstance(step, EnsembleStep):
-    if header.representation is not Representation.ENSEMBLE_SE3:
-      raise ValueError("EnsembleStep requires ensemble_se3 header")
+    if header.representation is not Representation.PARTICLES:
+      raise ValueError("EnsembleStep requires particles header")
     _write_ensemble(f, step, header)
   elif isinstance(step, DeterministicStep):
-    if header.representation is not Representation.DETERMINISTIC:
-      raise ValueError("DeterministicStep requires deterministic header")
+    if header.representation is not Representation.POSES_ONLY:
+      raise ValueError("DeterministicStep requires poses_only header")
     _write_deterministic(f, step, header)
   else:
     raise ValueError(f"unknown step type: {type(step).__name__}")
@@ -50,11 +50,13 @@ def _write_gaussian(
 def _write_ensemble(
   f: TextIO, step: EnsembleStep, header: SquareHeader
 ) -> None:
-  weighted = bool(header.weighted)
+  weighted = header.weight_format is not None
   if weighted and step.weights is None:
-    raise ValueError("WEIGHTED true but step has no weights")
+    raise ValueError(
+      "the header has a weight_format but the step has no weights"
+    )
   if not weighted and step.weights is not None:
-    raise ValueError("WEIGHTED false but step provides weights")
+    raise ValueError("the step has weights but the header has no weight_format")
   n = step.particles.shape[0]
   if weighted and step.weights is not None and step.weights.shape[0] != n:
     raise ValueError("weights length mismatch with particles")

@@ -1,13 +1,12 @@
-r"""Compact verdict blocks for the ``nees`` and ``pair`` verbs.
+r"""The three-line output of the ``nees`` and ``pair`` commands.
 
-The verdict is the product: three lines a stranger can read without any
-further reading. The covariance scale gap is
+The covariance scale gap is
 
 .. math::
 
    k = \frac{\operatorname{median}\,\mathrm{NEES}}{\chi^2_{d,0.5}}
 
-— the factor by which the published covariance is too tight (k > 1) or
+the factor by which the published covariance is too tight (k > 1) or
 too loose (k < 1), since under a calibrated belief the per-pose NEES is
 :math:`\chi^2_d` distributed (median 2.366 for d=3).
 
@@ -179,7 +178,7 @@ def pair_verdict_dict(res: PairResult, v: NeesVerdict, caveat: str) -> dict:
     "n_scored": res.n_scored,
     "join_frac": res.join_frac,
     "gap_median_ms": res.gap_median_ms,
-    "align_mode": res.align_mode,
+    "align_mode": res.align_mode.value,
     "med_d_norm_m": res.med_d_norm,
     "log_score_mean": res.log_score_mean,
     "k_pair_lower_bound": res.k_pair,

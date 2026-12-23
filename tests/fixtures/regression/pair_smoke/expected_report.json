@@ -3,7 +3,7 @@
   "n_scored": 310,
   "join_frac": 1.0,
   "gap_median_ms": 0.000715255737305,
-  "align_mode": "se3",
+  "align_mode": "position_orientation",
   "med_d_norm_m": 0.0132932081631,
   "log_score_mean": -8.39742107271,
   "k_pair_lower_bound": 3.71905494163,
@@ -35,5 +35,5 @@
       "n_eff": 18.2201521156
     }
   },
-  "caveat": "propriety caveat: an elevated NEES_pair means at least one of the two\nfilters is overconfident, not which one. With independent errors k\nlower-bounds the scale gap of the worse filter; shared error lowers it."
+  "caveat": "note: a high value means that at least one of the two filters is\noverconfident, but not which one. If their errors are independent, the\nworse filter is off by at least the factor k. Errors that both filters\nmake lower the value."
 }

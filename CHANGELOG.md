@@ -53,7 +53,7 @@
 - Poses whose covariance is not positive definite are left out of every score
   alike and counted in the output; if none is usable the verb fails. Matrices
   with two negative eigenvalues no longer pass as positive definite.
-- Malformed sidecar conventions, body-frame transforms, and ESS files are
+- Malformed conventions in covariance files, body-frame transforms, and ESS files are
   reported as errors, not tracebacks. `--cov` with an estimate that already
   carries covariances is rejected instead of ignored.
 - Scoring now uses the residual in the perturbation convention the header
@@ -117,7 +117,25 @@
 - `TIMESTAMP_UNIT` accepts seconds, milliseconds, microseconds, and nanoseconds.
   The reader converts to seconds.
 - Removed the header fields `ROTATION_PARAM` (it had one allowed value),
-  `WEIGHTS_NORMALIZED`, and `PARTICLE_COUNT_HINT` (never used).
+  `WEIGHTS_NORMALIZED`, `PARTICLE_COUNT_HINT`, and `ALGORITHM_VERSION` (never
+  used), and `WEIGHTED` (the number of columns shows it). `WEIGHT_FORMAT` is given only if the
+  particles have weights.
+- Renamed the values of `REPRESENTATION`: `gaussian_se3` is now `gaussian`,
+  `ensemble_se3` is `particles`, and `deterministic` is `poses_only`. The old
+  ending suggested a link to the `GAUGE` value `se3`.
+- Renamed the header field `GAUGE` to `GAUGE_FREEDOM`, and its values to say what
+  the system chose freely: `fixed` is now `none`, `gravity_yaw` is `position_yaw`,
+  `se3` is `position_orientation`, and `sim3` is `position_orientation_scale`. The
+  option `--gauge` is now `--gauge-freedom`, and `--align` takes the same values. In
+  the JSON report, `declared_gauge` is now `gauge_freedom`.
+- In the library, `Gauge` is now `GaugeFreedom`, and `fit_alignment` takes one.
+  `align_mode_for_gauge` is gone, and `align_mode_for_pair` is
+  `wider_gauge_freedom`.
+- The exporters write the name of the filter as `ALGORITHM`, without `_belief`.
+- `load_cov_sidecar` is now `load_covariance_file`, and `load_tum_with_sidecar`
+  is `load_tum_with_covariance_file`.
+- Rewrote the format specification, the documentation, and the help text. The
+  text report writes out names instead of symbols.
 - The report's "Recommendations" and "Diagnoses" are one list, `diagnoses`; the
   JSON key `recommendations` is gone. New modes `alignment_uncertain` and
   `unusable_beliefs`. `smfeval.report.recommendations` is removed.
@@ -158,10 +176,10 @@ forthcoming paper).
 ### New verbs
 
 - `smfeval nees est ref`. Three-line calibration verdict (median NEES
-  against the χ² reference 2.37 for dof 3, the covariance scale gap
-  `k = median NEES / 2.37` with √k per axis, and a nominal-coverage check).
+  against the chi-squared median 2.37, the covariance scale gap
+  `k = median NEES / 2.37` with sqrt(k) per axis, and a nominal-coverage check).
 - `smfeval pair a b`. No-reference calibration. Scores two filters against
-  each other (A→B Umeyama, difference under summed covariances, χ²₃). An
+  each other (A is aligned to B, and the difference is scored under the summed covariances). An
   elevated pairwise NEES certifies overconfidence with no reference
   consulted, and the statistic lower-bounds the miscalibration (propriety
   caveat printed with every verdict). Verified exact against an independent
@@ -171,12 +189,12 @@ forthcoming paper).
 
 ### On-ramps
 
-- TUM + covariance escape hatch for estimates. Wide TUM (29 columns, pose
+- TUM files with covariances can be scored. TUM (29 columns, pose
   plus lower-triangle covariance, SQUARE packing) or plain TUM with a
-  `--cov` sidecar file. Conventions are declared by flags and echoed.
+  `--cov` covariance file. Conventions are declared by flags and echoed.
 - `exporters/`, the four audited belief exporters (FAST-LIO2, Faster-LIO,
   Point-LIO, I2EKF-LO). Each carries the diff, the pinned upstream commit, a
-  bag→SQUARE converter, and a validation run. All declare GAUGE se3, so the
+  bag-to-SQUARE converter, and a validation run. All declare GAUGE se3, so the
   verdict fits a full SE(3) alignment before scoring.
 - Colab notebook (`notebooks/figure1_verdict.ipynb`) reproducing the
   headline verdict on an Oxford Spires sequence end to end.
@@ -184,10 +202,10 @@ forthcoming paper).
 ### Scoring
 
 - Short-window relative translation CRPS and windowed NEES calibration
-  (`--rpe-window`). Restores sensitivity to local σ calibration that
+  (`--rpe-window`). Restores sensitivity to local covariance calibration that
   absolute-pose CRPS loses in the overconfident regime.
 - Exact translation log-score calibration/sharpness split with a two-sided
-  ANEES χ² verdict (`--calibration`).
+  ANEES verdict (`--calibration`).
 - Track-frame bias/variance decomposition (along/cross/vertical) and
   structured failure-mode diagnoses with recommended actions.
 - Student-t belief-transform intervention (`--student-t`), per-scan ESS
@@ -208,7 +226,7 @@ forthcoming paper).
 - Property-based invariant tests (hypothesis) across packing, CRPS,
   NEES frame invariance, pairing, alignment, and summaries.
 - Seeded Monte Carlo power tests of the verdict machinery: ANEES
-  false-positive rate at nominal α, power against covariance
+  false-positive rate at nominal alpha, power against covariance
   understatement, pairwise dilution laws, coverage separation.
 - Real-data regression fixtures from Oxford Spires christ-church-03
   (CC BY-NC-SA 4.0, attributed), including a no-reference pair scenario.

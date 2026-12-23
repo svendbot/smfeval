@@ -1,26 +1,24 @@
-r"""Bias-vs-variance decomposition of the windowed increment error (B1).
+r"""Split the error over a time window into a constant offset and random spread.
 
-The calibration term says *whether* a filter is over-confident; this says *what
-kind* of error drives it — a systematic offset (bias → extrinsic / time-offset /
-scale / gravity) or random spread (variance → noise) — and *in which track-frame
-channel* (along / cross / vertical). Increments are alignment-invariant, so
-unlike absolute-pose residuals the bias is not killed by the SE(3) alignment.
+NEES says whether a filter is overconfident. This says what kind of error it
+makes: an offset that is the same in every window (the bias), or a spread that
+averages out (the variance). An offset points at something that can be corrected,
+such as scale, a time offset, or an extrinsic.
 
-For window Δt and pair (i, i+Δt) the increment error is
+For each pair of poses one window apart, the error is the change in the estimated
+position minus the change in the reference position. The alignment does not remove
+an offset in this error, as it does for the position itself. The error is
+expressed in the direction of travel:
 
-    e = (p_est(i+Δt) − p_est(i)) − (p_ref(i+Δt) − p_ref(i))
+- along: the horizontal direction in which the reference moves,
+- vertical: the world up direction,
+- cross: horizontal, and perpendicular to along.
 
-in the per-pair track frame (along = horizontally-projected reference heading, vertical
-= world up, cross = up × along). Over the pairs,
-
-    MSE = ‖bias‖² + tr(cov),   bias = mean_t e,
-
-so ``bias_fraction = ‖bias‖²/MSE`` ∈ [0,1]: →1 systematic, →0 random. A few
-windows of slowly drifting errors also lean one way, so ``bias_p`` tests the
-offset against its sampling noise. The
-dominant bias axis localises the channel (vertical → gravity/init; along →
-scale/time-offset; cross → lateral extrinsic/heading). Mirrors the benchmark's
-``scripts/bias_variance_drift.py`` so smfeval's ``diagnose`` can read it.
+With ``bias`` the mean error vector over all pairs, the mean squared error is the
+squared length of ``bias`` plus the variance. ``bias_fraction`` is the first part
+divided by the total: 1 means the error is the same in every window, 0 means it
+averages out. A few windows of slowly drifting errors also lean one way, so
+``bias_p`` tests the offset against its sampling noise.
 """
 
 from dataclasses import asdict, dataclass
@@ -100,7 +98,7 @@ def bias_variance(
   tolerance_s: float | None = None,
   min_horiz_m: float = 0.01,
 ) -> list[BiasVarianceResult]:
-  """Windowed track-frame bias/variance per Δt (skips windows with no pairs)."""
+  """Bias and variance for each window; windows without pairs are skipped."""
   ts = np.array([s.timestamp for s in steps], dtype=float)
   mu = np.array([s.translation for s in steps], dtype=float)
   ref = np.asarray(ref_translations, dtype=float)

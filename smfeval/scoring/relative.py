@@ -111,14 +111,13 @@ class RelativeCalibrationResult:
   relative-translation residual :math:`r = \Delta p_\mathrm{ref} -
   \Delta p_\mathrm{est}` is scored under :math:`\Sigma_\mathrm{rel} =
   \Sigma_{tt}(i) + \Sigma_{tt}(j)`, giving a 3-dof NEES whose ANEES is tested
-  against the two-sided χ² interval.
+  as in :class:`~smfeval.scoring.logscore.AneesResult`.
 
-  **One-sided by construction.** :math:`\Sigma_\mathrm{rel}` is the *iid upper
-  bound* — consecutive posteriors are positively correlated through the shared
-  map/IMU prior, but FAST-LIO-class filters do not publish :math:`\Sigma_{ij}`.
-  Ignoring that (positive) cross-covariance inflates :math:`\Sigma_\mathrm{rel}`,
-  which *deflates* the NEES. So an ``optimistic`` verdict here is a genuine
-  lower bound on over-confidence (the true NEES is larger). Anything else is
+  **This can only show overconfidence.** The errors of nearby poses are usually
+  positively correlated, but a filter does not state how much. Adding the two
+  covariances ignores the correlation, which makes :math:`\Sigma_\mathrm{rel}`
+  too large and the NEES too low. An ``optimistic`` verdict therefore holds, and
+  the true NEES is larger still. Anything else is
   ``inconclusive``: an honest filter reads low here too.
   """
 
@@ -139,10 +138,10 @@ def relative_calibration(
   tangent_convention: TangentConvention = TangentConvention.RIGHT,
   alpha: float = 0.05,
 ) -> list[RelativeCalibrationResult]:
-  r"""Windowed translation calibration term (dof-3 NEES + ANEES χ² verdict).
+  r"""NEES of the change in position over each window, with a verdict.
 
-  One result per window (skipping windows with no valid pairs). See :class:`RelativeCalibrationResult` for the one-sided
-  caveat from the iid :math:`\Sigma_\mathrm{rel}` bound.
+  One result per window (skipping windows with no valid pairs). See :class:`RelativeCalibrationResult` for what
+  the verdict can and cannot show.
   """
   ts, mu, cov_p, ref = _gaussian_series(
     steps,

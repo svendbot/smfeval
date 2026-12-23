@@ -5,7 +5,7 @@ import pytest
 from smfeval import (
   FORMAT_VERSION,
   FormatError,
-  Gauge,
+  GaugeFreedom,
   Representation,
   SquareHeader,
   TangentConvention,
@@ -19,10 +19,9 @@ COMMON = f"""\
 #%REPRESENTATION {{rep}}
 #%POSE_FRAME world
 #%BODY_FRAME imu
-#%GAUGE {{gauge}}
+#%GAUGE_FREEDOM {{gauge_freedom}}
 #%TIMESTAMP_UNIT seconds
 #%ALGORITHM testbot
-#%ALGORITHM_VERSION 1.0
 """
 
 GAUSSIAN_TAIL = """\
@@ -31,7 +30,6 @@ GAUSSIAN_TAIL = """\
 """
 
 ENSEMBLE_TAIL = """\
-#%WEIGHTED true
 #%WEIGHT_FORMAT log
 """
 
@@ -42,32 +40,34 @@ def _parse(text: str) -> SquareHeader:
 
 def test_parse_gaussian():
   h = _parse(
-    COMMON.format(rep="gaussian_se3", gauge="gravity_yaw") + GAUSSIAN_TAIL
+    COMMON.format(rep="gaussian", gauge_freedom="position_yaw") + GAUSSIAN_TAIL
   )
   assert h.format_version == FORMAT_VERSION
   assert h.body_frame == "imu"
-  assert h.representation is Representation.GAUSSIAN_SE3
-  assert h.gauge is Gauge.GRAVITY_YAW
+  assert h.representation is Representation.GAUSSIAN
+  assert h.gauge_freedom is GaugeFreedom.POSITION_YAW
   assert h.tangent_convention is TangentConvention.RIGHT
   assert h.tangent_order is TangentOrder.TRANS_ROT
 
 
 def test_parse_ensemble():
-  h = _parse(COMMON.format(rep="ensemble_se3", gauge="sim3") + ENSEMBLE_TAIL)
-  assert h.representation is Representation.ENSEMBLE_SE3
-  assert h.weighted is True
+  h = _parse(
+    COMMON.format(rep="particles", gauge_freedom="position_orientation_scale")
+    + ENSEMBLE_TAIL
+  )
+  assert h.representation is Representation.PARTICLES
   assert h.weight_format is WeightFormat.LOG
 
 
 def test_parse_deterministic_minimal():
-  h = _parse(COMMON.format(rep="deterministic", gauge="fixed"))
-  assert h.representation is Representation.DETERMINISTIC
-  assert h.gauge is Gauge.FIXED
+  h = _parse(COMMON.format(rep="poses_only", gauge_freedom="none"))
+  assert h.representation is Representation.POSES_ONLY
+  assert h.gauge_freedom is GaugeFreedom.NONE
 
 
-def test_invalid_gauge_rejected():
-  with pytest.raises(FormatError, match="invalid GAUGE"):
-    _parse(COMMON.format(rep="deterministic", gauge="bogus"))
+def test_invalid_gauge_freedom_rejected():
+  with pytest.raises(FormatError, match="invalid GAUGE_FREEDOM"):
+    _parse(COMMON.format(rep="poses_only", gauge_freedom="bogus"))
 
 
 @pytest.mark.parametrize(
@@ -78,36 +78,44 @@ def test_invalid_gauge_rejected():
   ],
 )
 def test_unreadable_version_or_unit_rejected(old, new, match):
-  text = COMMON.format(rep="deterministic", gauge="fixed")
+  text = COMMON.format(rep="poses_only", gauge_freedom="none")
   with pytest.raises(FormatError, match=match):
     _parse(text.replace(old, new))
 
 
 def test_missing_common_field():
-  text = COMMON.format(rep="deterministic", gauge="fixed")
-  text = text.replace("#%GAUGE fixed\n", "")
-  with pytest.raises(FormatError, match="missing required header field: GAUGE"):
+  text = COMMON.format(rep="poses_only", gauge_freedom="none")
+  text = text.replace("#%GAUGE_FREEDOM none\n", "")
+  with pytest.raises(
+    FormatError, match="missing required header field: GAUGE_FREEDOM"
+  ):
     _parse(text)
 
 
 def test_missing_gaussian_field():
-  text = COMMON.format(rep="gaussian_se3", gauge="se3") + GAUSSIAN_TAIL
+  text = (
+    COMMON.format(rep="gaussian", gauge_freedom="position_orientation")
+    + GAUSSIAN_TAIL
+  )
   text = text.replace("#%TANGENT_ORDER translation_rotation\n", "")
   with pytest.raises(
-    FormatError, match="missing field for gaussian_se3: TANGENT_ORDER"
+    FormatError, match="missing field for gaussian: TANGENT_ORDER"
   ):
     _parse(text)
 
 
 def test_duplicate_field_rejected():
-  text = COMMON.format(rep="deterministic", gauge="fixed") + "#%GAUGE se3\n"
+  text = (
+    COMMON.format(rep="poses_only", gauge_freedom="none")
+    + "#%GAUGE_FREEDOM position_orientation\n"
+  )
   with pytest.raises(FormatError, match="duplicate header field"):
     _parse(text)
 
 
 def test_stops_at_first_data_line():
   text = (
-    COMMON.format(rep="deterministic", gauge="fixed")
+    COMMON.format(rep="poses_only", gauge_freedom="none")
     + "1.234567 0 0 0 0 0 0 1\n"
   )
   f = io.StringIO(text)
@@ -119,26 +127,26 @@ def test_blank_and_plain_comment_lines_skipped():
   text = (
     "# regular comment\n"
     "\n"
-    + COMMON.format(rep="deterministic", gauge="fixed")
+    + COMMON.format(rep="poses_only", gauge_freedom="none")
     + "\n"
     + "1.0 0 0 0 0 0 0 1\n"
   )
   f = io.StringIO(text)
   h = parse_header(f)
-  assert h.representation is Representation.DETERMINISTIC
+  assert h.representation is Representation.POSES_ONLY
   assert f.readline().startswith("1.0")
 
 
 @pytest.mark.parametrize(
-  "rep,tail,gauge",
+  "rep,tail,gauge_freedom",
   [
-    (Representation.GAUSSIAN_SE3, GAUSSIAN_TAIL, "gravity_yaw"),
-    (Representation.ENSEMBLE_SE3, ENSEMBLE_TAIL, "sim3"),
-    (Representation.DETERMINISTIC, "", "fixed"),
+    (Representation.GAUSSIAN, GAUSSIAN_TAIL, "position_yaw"),
+    (Representation.PARTICLES, ENSEMBLE_TAIL, "position_orientation_scale"),
+    (Representation.POSES_ONLY, "", "none"),
   ],
 )
-def test_round_trip(rep, tail, gauge):
-  src = COMMON.format(rep=rep.value, gauge=gauge) + tail
+def test_round_trip(rep, tail, gauge_freedom):
+  src = COMMON.format(rep=rep.value, gauge_freedom=gauge_freedom) + tail
   h = _parse(src)
   out = io.StringIO()
   write_header(out, h)

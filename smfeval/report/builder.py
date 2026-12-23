@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 
 from smfeval.align.fit import AlignmentFit
-from smfeval.format import Gauge
+from smfeval.format import GaugeFreedom
 from smfeval.scoring.calibration import CalibrationResult
 from smfeval.scoring.ensemble_diag import EnsembleDiagnostic
 from smfeval.scoring.summary import ScoreSummary
@@ -18,7 +18,7 @@ from smfeval.sync.risk import DEFAULT_SYNC_RISK_THRESHOLD
 # report structure changes. Separate from the package and SQUARE format versions.
 # 2.0: scores are translation-only; rotation/joint scores and the SO(3)
 # Gaussian-validity section were removed.
-# 3.0: the PIT/KS check was removed — calibration now carries "coverage_p"
+# 3.0: the PIT/KS check was removed; calibration now carries "coverage_p"
 # (exact binomial p on the ellipsoidal hit rate) and "n_coverage" in place of
 # "ks_p_translation"; sync carries "risk_n", the pairs with a defined risk;
 # "poses", "rpe", "student_t" and "per_pose" were added at the top level;
@@ -62,7 +62,7 @@ def _quantiles(arr: np.ndarray, qs: tuple[float, ...]) -> dict[str, float]:
 def build_report(
   match: MatchResult,
   fit: AlignmentFit,
-  declared_gauge: Gauge,
+  gauge_freedom: GaugeFreedom,
   sync_risks: np.ndarray | None,
   ensemble: EnsembleDiagnostic | None,
   scores: dict[str, ScoreSummary],
@@ -113,8 +113,8 @@ def build_report(
   }
 
   rep.alignment = {
-    "declared_gauge": declared_gauge.value,
-    "mode": fit.mode,
+    "gauge_freedom": gauge_freedom.value,
+    "mode": fit.mode.value,
     "dof_removed": fit.dof_removed,
     "scale": fit.scale,
     "translation": fit.fitted_translation.tolist(),

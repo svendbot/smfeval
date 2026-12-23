@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert /Odometry's pose.covariance to SQUARE gaussian_se3.
+"""Convert /Odometry's pose.covariance to SQUARE gaussian.
 
 Faster-LIO is patched (belief-publisher.patch) to populate
 nav_msgs/Odometry.pose.covariance with the IKFoM 6x6 pose block in
@@ -7,7 +7,7 @@ nav_msgs/Odometry.pose.covariance with the IKFoM 6x6 pose block in
 
 BODY_FRAME=imu: Faster-LIO publishes the IMU-frame pose (`child_frame_id =
 tf_imu_frame_`, same as FAST-LIO2). Scoring against Spires LiDAR-frame reference
-needs smfeval's --body-frame-transform — see evaluate.py.
+needs smfeval's --body-frame-transform.
 
 The filter's position error is additive in the world frame, so the covariance
 is rotated into the body frame here to make it a right_perturbation one (see
@@ -24,10 +24,9 @@ import rosbag
 _TS = "{:.9f}"
 _V = "{:.17g}"
 
-ALGORITHM = "faster_lio_belief"
-ALGORITHM_VERSION = "0"
+ALGORITHM = "faster_lio"
 BODY_FRAME = "imu"
-GAUGE = "se3"
+GAUGE_FREEDOM = "position_orientation"
 
 
 def native_to_right_perturbation(quat_xyzw, cov):
@@ -60,13 +59,12 @@ def main():
     for _, msg, _ in bag.read_messages(topics=[topic]):
       if not wrote_header:
         f.write("#%FORMAT SQUARE/0.4\n")
-        f.write("#%REPRESENTATION gaussian_se3\n")
+        f.write("#%REPRESENTATION gaussian\n")
         f.write("#%POSE_FRAME world\n")
         f.write(f"#%BODY_FRAME {BODY_FRAME}\n")
-        f.write(f"#%GAUGE {GAUGE}\n")
+        f.write(f"#%GAUGE_FREEDOM {GAUGE_FREEDOM}\n")
         f.write("#%TIMESTAMP_UNIT seconds\n")
         f.write(f"#%ALGORITHM {ALGORITHM}\n")
-        f.write(f"#%ALGORITHM_VERSION {ALGORITHM_VERSION}\n")
         f.write("#%TANGENT_CONVENTION right_perturbation\n")
         f.write("#%TANGENT_ORDER translation_rotation\n")
         wrote_header = True

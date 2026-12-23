@@ -9,7 +9,7 @@ import numpy as np
 
 from smfeval.format import (
   FORMAT_VERSION,
-  Gauge,
+  GaugeFreedom,
   Representation,
   SquareHeader,
   TangentConvention,
@@ -29,12 +29,11 @@ def square_header(representation: Representation, **overrides) -> SquareHeader:
     "representation": representation,
     "pose_frame": "world",
     "body_frame": "imu",
-    "gauge": Gauge.SE3,
+    "gauge_freedom": GaugeFreedom.POSITION_ORIENTATION,
     "timestamp_unit": TimestampUnit.SECONDS,
     "algorithm": "testbot",
-    "algorithm_version": "1.0",
   }
-  if representation is Representation.GAUSSIAN_SE3:
+  if representation is Representation.GAUSSIAN:
     fields |= {
       "tangent_convention": TangentConvention.RIGHT,
       "tangent_order": TangentOrder.TRANS_ROT,

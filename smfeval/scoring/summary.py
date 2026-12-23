@@ -1,40 +1,22 @@
-r"""Prequential score-series summary statistics with a stationary block bootstrap.
+r"""Mean and confidence interval of a series of scores, one per pose.
 
-Politis & Romano (1994) on the mean, calibrated by an automatic
-block-length estimator (Politis & White, 2004).
+Consecutive scores are similar, because errors drift and difficult stretches last
+for many poses. A confidence interval that treats them as independent is too
+narrow. This module uses the stationary bootstrap of Politis & Romano (1994),
+which resamples blocks of consecutive scores. The mean block length is chosen from
+the data as in Politis & White (2004), and is reported because a long block means
+that there are few independent scores.
 
-A SLAM scoring pipeline produces a *prequential* score series
-:math:`s_1, \ldots, s_N` obtained by scoring each one-step-ahead
-predictive against the realised pose (Dawid, 1984). The series is
-almost always autocorrelated — drift accumulates, regime changes
-(loop closure, degeneracy exit) persist for many frames — so the iid
-percentile bootstrap on the mean (Efron, 1979) under-covers, and the
-plain sample mean has an effective sample size below :math:`N`. We
-therefore replace the iid bootstrap with the stationary bootstrap of
-Politis & Romano (1994), whose mean block length :math:`\ell` is
-selected automatically from the data via the flat-top lag-window
-estimator of Politis & White (2004).
-
-Reporting :math:`\ell` alongside the CI is itself a diagnostic: a
-jump in :math:`\ell` across windows of the trajectory is a signal that
-the score series' effective sample rate just dropped (often the
-filter just entered a degenerate regime). The TUM-style point
-summaries (mean / median / std / min / max) are kept (Sturm et al.,
-2012); only the CI aggregation changes.
+The median, standard deviation, minimum, and maximum are reported as well, as is
+usual for the TUM RGB-D benchmark (Sturm et al., 2012).
 
 References:
 -----------
-Dawid, A. P. (1984). *Statistical theory: The prequential approach*.
-JRSS A 147(2), 278–292.
-
-Efron, B. (1979). *Bootstrap methods: another look at the jackknife*.
-Annals of Statistics 7(1), 1–26.
-
 Politis, D. N. & Romano, J. P. (1994). *The stationary bootstrap*.
-JASA 89(428), 1303–1313.
+JASA 89(428), 1303-1313.
 
 Politis, D. N. & White, H. (2004). *Automatic block-length selection
-for the dependent bootstrap*. Econometric Reviews 23(1), 53–70.
+for the dependent bootstrap*. Econometric Reviews 23(1), 53-70.
 
 Sturm, J., Engelhard, N., Endres, F., Burgard, W. & Cremers, D. (2012).
 *A benchmark for the evaluation of RGB-D SLAM systems*. IROS.
@@ -198,7 +180,7 @@ def autocorrelation_time(
 def politis_white_block_length(values: np.ndarray | list[float]) -> float:
   r"""Politis & White (2004) optimal mean block length for the stationary bootstrap.
 
-  Algorithm (PW §3.2):
+  Algorithm (PW section 3.2):
 
   1. Locate the smallest lag :math:`k^\star` such that
      :math:`|\hat\rho(k)| < 2\sqrt{\log_{10} N / N}` for

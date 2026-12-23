@@ -17,7 +17,7 @@ from scipy.spatial.transform import Rotation
 from scipy.stats import chi2
 
 from smfeval.cli.main import main
-from smfeval.format import Gauge, Representation
+from smfeval.format import GaugeFreedom, Representation
 from smfeval.io import write_header, write_steps
 from smfeval.scoring import anees_consistency, relative_calibration
 from smfeval.scoring.calibration import _coverage_p
@@ -131,7 +131,9 @@ def test_overlap_beyond_the_series_is_ignored():
 _SIGMA = np.array([0.1, 0.02, 0.05])
 
 
-def _run_nees(tmp_path, capsys, rng, n: int, rho: float, gauge: Gauge) -> dict:
+def _run_nees(
+  tmp_path, capsys, rng, n: int, rho: float, gauge_freedom: GaugeFreedom
+) -> dict:
   """The nees verb on a turning run whose errors follow its covariance."""
   k = np.arange(n)
   p = np.column_stack([30 + 0.05 * k, 8 * np.sin(k / 90), 3 * np.cos(k / 70)])
@@ -144,12 +146,12 @@ def _run_nees(tmp_path, capsys, rng, n: int, rho: float, gauge: Gauge) -> dict:
   files = [
     (
       tmp_path / "est.SQUARE",
-      square_header(Representation.GAUSSIAN_SE3, gauge=gauge),
+      square_header(Representation.GAUSSIAN, gauge_freedom=gauge_freedom),
       [GaussianStep(0.1 * i, p[i], q[i], cov) for i in k],
     ),
     (
       tmp_path / "ref.SQUARE",
-      square_header(Representation.DETERMINISTIC),
+      square_header(Representation.POSES_ONLY),
       [DeterministicStep(0.1 * i, ref[i], q[i]) for i in k],
     ),
   ]
@@ -163,14 +165,14 @@ def _run_nees(tmp_path, capsys, rng, n: int, rho: float, gauge: Gauge) -> dict:
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-  ("gauge", "rho"),
+  ("gauge_freedom", "rho"),
   [
-    (Gauge.FIXED, 0.0),
-    (Gauge.SE3, 0.0),
-    (Gauge.SIM3, 0.0),
-    (Gauge.FIXED, 0.9),
+    (GaugeFreedom.NONE, 0.0),
+    (GaugeFreedom.POSITION_ORIENTATION, 0.0),
+    (GaugeFreedom.POSITION_ORIENTATION_SCALE, 0.0),
+    (GaugeFreedom.NONE, 0.9),
     pytest.param(
-      Gauge.SE3,
+      GaugeFreedom.POSITION_ORIENTATION,
       0.9,
       marks=pytest.mark.xfail(
         strict=True,
@@ -180,9 +182,12 @@ def _run_nees(tmp_path, capsys, rng, n: int, rho: float, gauge: Gauge) -> dict:
     ),
   ],
 )
-def test_nees_verb_false_alarm_rate(tmp_path, capsys, gauge, rho):
+def test_nees_verb_false_alarm_rate(tmp_path, capsys, gauge_freedom, rho):
   rng = np.random.default_rng(8)
-  runs = [_run_nees(tmp_path, capsys, rng, 300, rho, gauge) for _ in range(150)]
+  runs = [
+    _run_nees(tmp_path, capsys, rng, 300, rho, gauge_freedom)
+    for _ in range(150)
+  ]
   # 5% plus three binomial sds at 150 runs, plus a point for the n_eff estimate
   assert np.mean([v["direction"] != "consistent" for v in runs]) < 0.115
   assert np.mean([v["coverage"] for v in runs]) == pytest.approx(0.9, abs=0.01)

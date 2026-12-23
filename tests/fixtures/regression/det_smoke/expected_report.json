@@ -22,7 +22,7 @@
     "risk_quantiles": null
   },
   "alignment": {
-    "declared_gauge": "fixed",
+    "gauge_freedom": "none",
     "mode": "none",
     "dof_removed": 0,
     "scale": 1.0,

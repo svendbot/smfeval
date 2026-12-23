@@ -5,8 +5,9 @@
 [![Tests](https://github.com/svendbot/smfeval/actions/workflows/test.yml/badge.svg)](https://github.com/svendbot/smfeval/actions/workflows/test.yml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-A SLAM filter reports a pose *and* a covariance. APE/RPE check the pose.
-smfeval checks whether the covariance is honest.
+A SLAM filter reports a pose and a covariance. The usual trajectory errors, APE and
+RPE, only check the pose. smfeval checks whether the covariance matches the actual
+error.
 
 <p align="center">
   <img src="docs/img/fig_overconfidence.png"
@@ -14,20 +15,18 @@ smfeval checks whether the covariance is honest.
        width="460">
 </p>
 
-*Illustration, not `smfeval` output. `smfeval` emits the text verdict below;
-the figure shows what that verdict means geometrically.
-[FAST-LIO2](https://github.com/hku-mars/fast_lio) on [Oxford Spires](https://github.com/ori-drs/oxford_spires_dataset/) `keble-college-02`. The estimate (blue) tracks the black track to **6 cm** APE,
-which is an excellent APE, but the filter's reported 90% region is
-**millimetres** wide, so the error is about **39x** the reported bound. The
-black track the figure labels "ground truth" is the reference track `smfeval`
-scores against. The heading rose is context only; the score is over
-translation. The belief is wrong where the mean is right, and that per-pose gap
-is what `smfeval` scores. (Data: Oxford Spires, CC BY-NC-SA 4.0.)*
+The figure shows [FAST-LIO2](https://github.com/hku-mars/fast_lio) on the
+`keble-college-02` sequence of
+[Oxford Spires](https://github.com/ori-drs/oxford_spires_dataset/). The estimate
+(blue) is within 6 cm of the reference (black), which is very accurate. But the
+filter states a 90% region that is only millimetres wide, so the error is about 39
+times larger than the filter claims. smfeval measures this difference. The figure is
+an illustration; smfeval itself prints text. (Data: Oxford Spires, CC BY-NC-SA 4.0.)
 
 ## Try it now
 
-`notebooks/figure1_verdict.ipynb` reproduces the headline verdict on one Oxford Spires sequence end
-to end (install, fetch data, verdict, NEES-vs-reference plot).
+`notebooks/figure1_verdict.ipynb` installs smfeval, downloads one Oxford Spires
+sequence, and scores FAST-LIO2 on it.
 
 ## Install
 
@@ -46,77 +45,72 @@ covariance scale gap k = 416, ~20.4x too tight per axis
 90% coverage: 0.000  (calibrated: 0.900)
 ```
 
-FAST-LIO2 on Oxford Spires `christ-church-03`. See
-`exporters/fast_lio2/VALIDATION.md` for the full reproduction. The hero figure
-above shows a different Spires scene, `keble-college-02`.
+This is FAST-LIO2 on the Oxford Spires sequence `christ-church-03`. To reproduce it,
+see `exporters/fast_lio2/VALIDATION.md`.
 
-> **No `.SQUARE` file?** smfeval needs a covariance for every pose, not just the
-> poses, but it does not need the SQUARE format. If your filter outputs
-> covariances, pass a plain TUM file plus a `--cov` sidecar. If it does not,
-> [Your filter doesn't write SQUARE yet?](#your-filter-doesnt-write-square-yet)
-> shows how to get them.
+- **NEES** (normalized estimation error squared) is the squared error measured in
+  the standard deviations that the filter states. If the covariance is right, the
+  median is 2.37.
+- **k** is the median NEES divided by 2.37: the factor by which the covariance is
+  too small. Here it is 416, so each axis is off by a factor of about 20.
+- **Coverage** is how often the reference lies inside the filter's 90% region. It
+  should be 90%, and here it is never.
 
-Under a calibrated belief the per-pose translation NEES has a known reference
-median of 2.37 (NEES is the error measured in standard deviations, squared).
-The scale gap **k = median NEES / 2.37** is the factor by which the published
-covariance is too tight, so each axis is off by about a factor 20.
-Here the filter's 90% credible ellipsoid never contains the reference. `smfeval
-score` goes further. It says whether the gap is uniform or carried by a few
-poses, and emits [structured diagnoses](#the-full-report).
+`smfeval score` gives more detail: whether all poses are affected or only some, and
+[what is worth checking](#the-full-report).
 
-## No reference? Run two filters and score them against each other
+smfeval needs a covariance for every pose. It reads them from a `.SQUARE` file or
+from a TUM file with covariances; see
+[Getting covariances out of your filter](#getting-covariances-out-of-your-filter).
+
+## Without a reference: compare two filters
 
 ```
 $ smfeval pair a.SQUARE b.SQUARE
 matched 310 pose pairs, scored 310  (join 1.00, median gap 0.0 ms)
-propriety caveat: an elevated NEES_pair means at least one of the two
-filters is overconfident, not which one. With independent errors k
-lower-bounds the scale gap of the worse filter; shared error lowers it.
+note: a high value means that at least one of the two filters is
+overconfident, but not which one. If their errors are independent, the
+worse filter is off by at least the factor k. Errors that both filters
+make lower the value.
 
 pairwise median NEES 8.8   (calibrated: 2.37)
 pairwise scale gap k >= 3.72, >=1.93x too tight per axis  (lower bound)
 verdict: optimistic  (ANEES 10.2 vs chi2 interval [1.98, 4.22])
 ```
 
-*FAST-LIO2 against Point-LIO, reproduced from
-`tests/fixtures/regression/pair_smoke`.*
+This compares FAST-LIO2 with Point-LIO, using the files in
+`tests/fixtures/regression/pair_smoke`.
 
-An elevated pairwise NEES certifies, with no reference consulted, that at least
-one of the two filters is overconfident. Filter A is aligned to filter B
-directly and the difference is scored under the summed covariances. With
-independent errors `k` averages the two filters' own scale gaps, so it is a
-lower bound on the *worse* one. It does not say which filter that is: an
-overconfident B raises it just as an overconfident A does. Error the two
-filters share cancels in the difference and only lowers it.
+smfeval aligns filter A to filter B and checks whether their difference is larger
+than both covariances together allow. If it is, at least one of the two filters is
+overconfident, but the result does not say which. Errors that both filters make do
+not show up in the difference, so a normal result does not prove that either filter
+is calibrated.
 
----
+## Getting covariances out of your filter
 
-## Your filter doesn't write SQUARE yet?
+If your filter already writes covariances, you do not have to change its output
+format. smfeval reads a TUM file in two forms:
 
-smfeval needs your filter's per-pose covariance, not just its poses, but you do
-not have to adopt the SQUARE format to provide it. Two on-ramps are documented
-in `SQUARE_spec.md`.
-
-- **Wide TUM**. Standard TUM pose columns plus the 21 row-major lower-triangle
-  entries of the 6x6 tangent covariance (29 columns total).
-- **Sidecar file**. Plain TUM poses plus `--cov cov.txt` with
-  `timestamp c11 c21 c22 ... c66` rows.
+- the 21 covariance entries after the 8 TUM columns of each row, or
+- an unchanged TUM file and a separate file with the covariances:
 
 ```sh
 smfeval nees est.tum ref.tum --cov est.cov --est-body-frame imu --ref-body-frame imu
 ```
 
-Most filters compute a covariance internally and never publish it. For four
-popular LiDAR-inertial filters the export already exists.
-[`exporters/`](exporters/) carries the audited few-line diff that makes
-**FAST-LIO2, Faster-LIO, Point-LIO, and I2EKF-LO** publish their belief, each
-with its pinned upstream commit, a bag-to-SQUARE converter, and a validation run
-on a named public sequence. Contributions follow the PR template, with
-`smfeval validate --strict` as the mechanical gate.
+[`docs/input_files.rst`](docs/input_files.rst) explains both forms, and
+[`SQUARE_spec.md`](SQUARE_spec.md) specifies the SQUARE format.
+
+Most filters compute a covariance but do not publish it.
+[`exporters/`](exporters/) has the changes that make FAST-LIO2, Faster-LIO,
+Point-LIO, and I2EKF-LO publish theirs, with a script that converts the recording to
+a SQUARE file. To add another filter, see
+[`exporters/README.md`](exporters/README.md).
 
 ## The full report
 
-`smfeval score est.SQUARE ref.tum` produces the complete analysis.
+`smfeval score est.SQUARE ref.tum` prints every score and check:
 
 ```
 === smfeval scoring report ===
@@ -126,30 +120,31 @@ Synchronization
   Pairs matched:          309 / 310
   Dropped:                1
   Timestamp gap (ms):     median 0.04, p95 7.57, p99 8.55
-  Sync risk (v·Δt / σ):   median 0.0099, p95 1.6356, p99 1.7752
+  Sync risk:              median 0.0099, p95 1.6356, p99 1.7752
+                          (distance moved during the gap, in stated sigma)
                           [warning] 91 pairs (29.4%) exceed risk 0.3
 
 Alignment
-  Gauge (declared):       se3
-  Mode applied:           se3   (6 DoF)
-  Fitted Δxyz:            (-27.8424, 24.9711, 5.6239) m
+  Gauge freedom:          position_orientation
+  Mode applied:           position_orientation   (6 degrees of freedom)
+  Fitted translation:     (-27.8424, 24.9711, 5.6239) m
   Fit residual (m):       median 0.0094, p95 0.0262
-                          6 DoF removed over 32 m of trajectory
+                          fitted over 32 m of trajectory
   Fitted on:              the scored poses, which lowers their error slightly
 
 Scores
   Translation CRPS:           mean 0.004 m   [95% CI 0.003, 0.006]   (n=309)
                               median 0.003, std 0.003, min 0.001, max 0.014
-                              block length (Politis–White): 24.5
+                              block length (Politis-White): 24.5
   Energy score:               mean 0.009 m   [95% CI 0.006, 0.011]   (n=309)
                               median 0.006, std 0.006, min 0.002, max 0.028
-                              block length (Politis–White): 24.6
+                              block length (Politis-White): 24.6
   Log score (translation):    mean -8.136   [95% CI -10.730, -5.252]   (n=309)
                               median -10.978, std 6.843, min -13.696, max 18.353
-                              block length (Politis–White): 24.4
+                              block length (Politis-White): 24.4
   Interval score:             mean 0.057   [95% CI 0.021, 0.096]   (n=309)
                               median 0.011, std 0.093, min 0.008, max 0.397
-                              block length (Politis–White): 24.3
+                              block length (Politis-White): 24.3
 
 Calibration
   90% Mahalanobis coverage:  57.3%     (nominal 90.0%)
@@ -159,56 +154,50 @@ Calibration
 Diagnoses
   [warning] translation_overconfident
       The error is larger than the stated covariance allows. This does not say why.
-      · 90% ellipsoid holds 57.3% of the reference poses (p = 0.0022, 15 effective poses)
-      → The excess is uneven: the mean NEES is 1.6x what one scale factor would give. Look at when the NEES is high (per_pose in the JSON report). Scaling every covariance would leave the other poses under-confident.
-      → Timestamp gaps may explain part of this: see sync_risk.
-      → Add --calibration --rpe-window 0.1 to see whether the excess is already there between neighbouring poses.
+      Measured: 90% ellipsoid holds 57.3% of the reference poses (p = 0.0022, 15 effective poses).
+      Advice: The excess is uneven: the mean NEES is 1.6x what one scale factor would give. Look at when the NEES is high (per_pose in the JSON report). Scaling every covariance would leave the other poses under-confident.
+      Advice: Timestamp gaps may explain part of this: see sync_risk.
+      Advice: Add --calibration --rpe-window 0.1 to see whether the excess is already there between neighbouring poses.
   [warning] sync_risk
       Timestamp gaps add position error that the belief does not cover, which looks like over-confidence.
-      · 29.4% of pairs moved more than 0.3 stated sigma during their timestamp gap
-      → Re-score with --sync=interpolate_ref. It removes the gaps, but not a constant clock offset.
+      Measured: 29.4% of pairs moved more than 0.3 stated sigma during their timestamp gap.
+      Advice: Re-score with --sync=interpolate_ref. It removes the gaps, but not a constant clock offset.
   [info] alignment_uncertain
       The alignment is not well determined compared with the stated covariance, and the scores treat it as exact.
-      · alignment error is about 0.62 stated sigma per axis
-      → Do not lean on a verdict close to its threshold. A longer run determines the alignment better.
+      Measured: alignment error is about 0.62 stated sigma per axis.
+      Advice: Do not lean on a verdict close to its threshold. A longer run determines the alignment better.
 ```
 
-*Point-LIO on Oxford Spires `christ-church-03`, reproduced from
-`tests/fixtures/regression/real_point_lio`. The report is built from:*
+This is Point-LIO on `christ-church-03`, using the files in
+`tests/fixtures/regression/real_point_lio`. The report has these parts:
 
-- synchronization and alignment diagnostics;
-- translation proper scoring rules (CRPS, energy score, Gaussian log score with
-  its exact calibration/sharpness split, interval score), each with a
-  stationary-bootstrap confidence interval;
-- ellipsoidal coverage with a binomial test on the effective sample size, and relative position error with a one-sided calibration
-  check (`--rpe-window`, `--calibration`);
-- track-frame bias/variance attribution;
-- diagnoses: what was measured, and what is worth checking.
+- **Synchronization** and **Alignment**: how poses were matched to the reference, and
+  the transform that was fitted before scoring. Both affect every number below them.
+- **Scores**: four scores that reward a small error and an honest covariance at the
+  same time. Smaller is better. Use them to compare filters.
+- **Calibration**: whether the covariance has the right size.
+- **Diagnoses**: what was found, and what is worth checking.
 
-Only translation is scored, not orientation: a proper score on SO(3) needs a
-belief density whose normaliser is intractable for the natural rotation
-families, so rotation is left to future work (see
-[**docs/metrics.rst**](docs/metrics.rst)).
+[`docs/metrics.rst`](docs/metrics.rst) explains each number and how to read it.
+smfeval scores positions only, not orientations; the same page says why.
 
-`smfeval score --json` prints the structured report to stdout, and `--json-out`
-writes it to a file. Both follow [`docs/report.schema.json`](docs/report.schema.json).
-`scores` holds the summary of each score, and `per_pose` the score, NEES, and
-position error of every pose: `pandas.DataFrame(report["per_pose"])`.
+Two options add more: `--calibration` tests the mean NEES and looks for a constant
+offset in the error, and `--rpe-window` reports the error of the motion over time
+windows.
 
-Why several scores? Each proper rule touches a different part of the predictive
-translation distribution (bulk shape, tails, a chosen coverage level), so
-no single number suffices. [**docs/metrics.rst**](docs/metrics.rst) explains
-every metric and how to read it. `SQUARE_spec.md` documents the format and
-conventions.
+`--json` prints the report as JSON, and `--json-out` writes it to a file.
+[`docs/report.schema.json`](docs/report.schema.json) describes the fields. The JSON
+also has the scores of every pose, which load into a table with
+`pandas.DataFrame(report["per_pose"])`.
 
 ## Commands
 
-| Verb | What it does |
+| Command | What it does |
 |---|---|
-| `smfeval nees est ref` | three-line calibration verdict (median NEES, scale gap k, coverage) |
-| `smfeval pair a b` | no-reference pairwise verdict (lower bound on the worse filter's gap) |
-| `smfeval score est ref` | full scoring report (`--json`/`--json-out` for machines) |
-| `smfeval validate file` | header/row sanity checks (`--strict` is the exporter gate) |
+| `smfeval nees est ref` | says in three lines whether the covariance matches the error |
+| `smfeval pair a b` | compares two filters without a reference |
+| `smfeval score est ref` | prints the full report |
+| `smfeval validate file` | checks that a SQUARE file is valid; `--strict` also checks each covariance |
 
 ## Development
 
@@ -216,37 +205,28 @@ conventions.
 uv sync && uv run pytest
 ```
 
-Dependency versions are pinned in `uv.lock`, which CI installs with `--locked`.
+This installs the versions pinned in `uv.lock` and runs the tests. `nix develop`
+also provides the versions of `ruff` and `pyright` that CI uses.
 
-That is enough to run the tests. The repo also ships a Nix dev shell
-(`nix develop`, or `direnv allow` for the `.envrc`) which additionally pins the
-`ruff` and `pyright` that CI runs, so lint and typecheck results match locally.
-
-The full gate, as CI runs it — from inside the dev shell, which supplies the
-pinned `ruff` and `pyright`:
+CI runs these checks:
 
 ```sh
-uv run pytest                             # 3.10 and 3.12 in CI
-uv run pytest -m slow                     # false-alarm simulations, 3.12 in CI
+uv run pytest                             # Python 3.10 and 3.12
+uv run pytest -m slow                     # simulations of false alarms, 3.12 only
 ruff check smfeval tests scripts
 ruff format --check smfeval tests scripts
 make typecheck                            # pyright
-make docs                                 # sphinx, warnings are errors
-uv run python scripts/check_exporters.py  # exporters/ layout
+make docs                                 # warnings are errors
+uv run python scripts/check_exporters.py  # files required in exporters/
 ```
 
-Without the dev shell, run the lint and typecheck steps at the versions
-`.github/workflows/test.yml` pins (`uvx ruff@<RUFF_VERSION>`, `uvx
-pyright@<PYRIGHT_VERSION>`) — that file is the only place the versions appear,
-and a `pins` CI job asserts they still match what `flake.nix` installs, so a
-`nix flake update` that moves either one fails until the pins follow it.
+Without Nix, use the versions of `ruff` and `pyright` given in
+`.github/workflows/test.yml`. If you update `flake.lock`, CI fails until those
+versions match the ones Nix installs.
 
-Docs live under [`docs/`](docs/index.rst). The test suite includes
-property-based invariants (hypothesis), seeded Monte Carlo power tests of the
-verdict machinery itself (`tests/test_power.py`), and golden reports scored
-against real Oxford Spires excerpts (`tests/fixtures/regression/`). After an
-intentional change to report output, regenerate the goldens with
-`UPDATE_FIXTURES=1 uv run pytest tests/test_regression.py` and review the diff.
+Some tests compare whole reports with stored ones in `tests/fixtures/regression/`. If
+you change the report on purpose, update the stored reports with
+`UPDATE_FIXTURES=1 uv run pytest tests/test_regression.py` and check the difference.
 
 ## Citation
 
@@ -269,10 +249,8 @@ repository** button reads [`CITATION.cff`](CITATION.cff).
 }
 ```
 
-## Provenance
+## Data
 
-smfeval grew out of a case study of uncertainty calibration in
-LiDAR-inertial odometry. The trajectory data used in fixtures and the notebook
-derives from the
+The trajectories in the tests and the notebook come from the
 [Oxford Spires Dataset](https://dynamic.robots.ox.ac.uk/datasets/oxford-spires/)
 (CC BY-NC-SA 4.0; see the data license notes in those directories).

@@ -6,7 +6,7 @@ import pytest
 
 from smfeval.format import (
   FormatError,
-  Gauge,
+  GaugeFreedom,
   Representation,
   SquareHeader,
   TimestampUnit,
@@ -20,21 +20,22 @@ RNG = np.random.default_rng(42)
 
 
 def _gaussian_header() -> SquareHeader:
-  return square_header(Representation.GAUSSIAN_SE3, gauge=Gauge.GRAVITY_YAW)
+  return square_header(
+    Representation.GAUSSIAN, gauge_freedom=GaugeFreedom.POSITION_YAW
+  )
 
 
 def _ensemble_header(weighted: bool = True) -> SquareHeader:
   return square_header(
-    Representation.ENSEMBLE_SE3,
-    gauge=Gauge.SIM3,
-    weighted=weighted,
-    weight_format=WeightFormat.LOG,
+    Representation.PARTICLES,
+    gauge_freedom=GaugeFreedom.POSITION_ORIENTATION_SCALE,
+    weight_format=WeightFormat.LOG if weighted else None,
   )
 
 
 def _deterministic_header() -> SquareHeader:
   return square_header(
-    Representation.DETERMINISTIC, gauge=Gauge.FIXED, algorithm="ref"
+    Representation.POSES_ONLY, gauge_freedom=GaugeFreedom.NONE, algorithm="ref"
   )
 
 
@@ -221,7 +222,7 @@ def test_truncated_final_gaussian_row_tolerated():
   write_header(src, h)
   write_steps(src, [_random_gaussian_step(1.0), _random_gaussian_step(2.0)], h)
   text = src.getvalue()
-  truncated = text.rstrip("\n")[:-20]  # mid-line crash → no trailing newline
+  truncated = text.rstrip("\n")[:-20]  # mid-line crash -> no trailing newline
   f = io.StringIO(truncated)
   parse_header(f)
   out = list(iter_steps(f, h))
@@ -263,7 +264,7 @@ def test_blank_lines_in_data_skipped():
 def test_writer_rejects_mismatched_step_type():
   h = _gaussian_header()
   buf = io.StringIO()
-  with pytest.raises(ValueError, match="ensemble_se3"):
+  with pytest.raises(ValueError, match="particles"):
     write_steps(buf, [_random_ensemble_step(1.0, 2, True)], h)
 
 
@@ -279,15 +280,13 @@ def test_writer_rejects_mismatched_step_type():
 def test_every_unit_loads_the_same_seconds(unit, text):
   """Exactly the same: a float division would round a second time."""
   ensemble = square_header(
-    Representation.ENSEMBLE_SE3,
+    Representation.PARTICLES,
     timestamp_unit=TimestampUnit(unit),
-    weighted=False,
-    weight_format=WeightFormat.LINEAR,
   )
   rows = {
-    Representation.DETERMINISTIC: f"{text} 0 0 0 0 0 0 1\n",
-    Representation.GAUSSIAN_SE3: f"{text} 0 0 0 0 0 0 1" + " 0" * 21 + "\n",
-    Representation.ENSEMBLE_SE3: f"{text} 0 0 0 0 0 0 0 1\n",
+    Representation.POSES_ONLY: f"{text} 0 0 0 0 0 0 1\n",
+    Representation.GAUSSIAN: f"{text} 0 0 0 0 0 0 1" + " 0" * 21 + "\n",
+    Representation.PARTICLES: f"{text} 0 0 0 0 0 0 0 1\n",
   }
   for representation, row in rows.items():
     header = replace(ensemble, representation=representation)
@@ -297,7 +296,7 @@ def test_every_unit_loads_the_same_seconds(unit, text):
 
 @pytest.mark.parametrize("unit", list(TimestampUnit))
 def test_steps_are_written_in_the_declared_unit(unit):
-  header = square_header(Representation.DETERMINISTIC, timestamp_unit=unit)
+  header = square_header(Representation.POSES_ONLY, timestamp_unit=unit)
   out = io.StringIO()
   write_steps(out, [det_step(12.345678901, np.zeros(3))], header)
   digits = unit.digits
@@ -306,3 +305,10 @@ def test_steps_are_written_in_the_declared_unit(unit):
   assert len(ts.partition(".")[2]) == 9 - digits
   (step,) = iter_steps(io.StringIO(out.getvalue()), header)
   assert step.timestamp == 12.345678901
+
+
+@pytest.mark.parametrize("weighted", [True, False])
+def test_weight_column_and_weight_format_must_agree(weighted):
+  row = "0.0 0 0.5 0 0 0 0 0 0 1\n" if not weighted else "0.0 0 0 0 0 0 0 0 1\n"
+  with pytest.raises(FormatError, match="needs WEIGHT_FORMAT if, and only"):
+    list(iter_steps(io.StringIO(row), _ensemble_header(weighted)))

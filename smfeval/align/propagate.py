@@ -1,9 +1,11 @@
 """Propagate a fitted alignment transform to means, covariances, and particles.
 
-Conventions (from spec):
-- right-perturbation (T_world = T_mean · Exp(ξ)): under T·T_mean, Σ unchanged.
-- left-perturbation (T_world = Exp(ξ) · T_mean): Σ ← Ad_T · Σ · Ad_T^⊤.
-- ensembles: each particle ← T·p_i, weights invariant.
+How the uncertainty changes when a pose is multiplied by T from the left:
+
+- right-perturbation (pose = mean * Exp(error)): the covariance is unchanged.
+- left-perturbation (pose = Exp(error) * mean): the covariance C becomes
+  A C A^T, with A the SE(3) adjoint of T.
+- ensembles: each particle is multiplied by T, and the weights are unchanged.
 
 For Sim(3), the scale `s` multiplies translations and the translation-to-
 translation block of the Adjoint: rho' = s R rho + [t]_x R omega.
@@ -113,15 +115,16 @@ def apply_body_transform(
 
   Given ``T_world_body_old`` and ``T_off = T_body_old__body_new`` (the pose of
   the new body frame as seen from the old), the corrected pose is
-  ``T_world_body_new = T_world_body_old · T_off``. This is the dual of
+  ``T_world_body_new = T_world_body_old * T_off``. This is the dual of
   alignment, which left-multiplies; the tangent transforms differently:
 
-  - right-perturbation:  ``Σ ← Ad_{T_off^{-1}} · Σ · Ad_{T_off^{-1}}^⊤``
-  - left-perturbation:   ``Σ`` unchanged
+  - right-perturbation: the covariance C becomes ``A C A^T``, with A the SE(3)
+    adjoint of the inverse of ``T_off``.
+  - left-perturbation: the covariance is unchanged.
 
-  The math: with right-perturbation ``T = T_mean · Exp(ξ)``, right-multiplying
-  by ``T_off`` gives ``T · T_off = T_mean · T_off · Exp(Ad_{T_off^{-1}} · ξ)``.
-  With left-perturbation ``T = Exp(ξ) · T_mean``, only ``T_mean`` shifts.
+  Under right-perturbation the error moves past ``T_off``:
+  ``mean * Exp(error) * T_off = mean * T_off * Exp(A error)``. Under
+  left-perturbation it is on the other side, so only the mean changes.
   """
   R_off = T_off[:3, :3]
   t_off = T_off[:3, 3]

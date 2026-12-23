@@ -1,7 +1,7 @@
 """A1: calibration/sharpness split of the log score + ANEES consistency.
 
 Verifies the per-slice decomposition `-log p = calibration + sharpness`
-(calibration = ½·NEES, sharpness = ½(log|Σ| + d·log2π)) and the two-sided χ²
+(calibration = half the NEES, sharpness = 0.5 (log|covariance| + d*log2π)) and the two-sided chi-squared
 ANEES verdict (optimistic | consistent | conservative).
 """
 
@@ -33,10 +33,10 @@ def test_student_t_approaches_gaussian_as_nu_large():
 
 
 def test_student_t_lighter_on_tail_outliers():
-  # Truth many σ out: the heavy-tailed belief assigns higher density (lower
+  # Truth many sigma out: the heavy-tailed belief assigns higher density (lower
   # -log p) than the Gaussian — the robustness the intervention exploits.
   cov = np.eye(6) * 0.01
-  xi = np.array([1.0, 1.0, 1.0, 0.0, 0.0, 0.0])  # ~10σ per axis
+  xi = np.array([1.0, 1.0, 1.0, 0.0, 0.0, 0.0])  # ~10sigma per axis
   assert student_t_neg_log_density(xi, cov, nu=3.0) < _gauss_neglogp(xi, cov)
 
 
@@ -84,8 +84,9 @@ def test_shrinking_cov_raises_calibration_lowers_sharpness():
   tight = gaussian_log_score_components(
     _gauss(off, 0.001), ref, ref_q
   ).translation
-  assert tight.calibration > wide.calibration  # overconfident → NEES blows up
-  assert tight.sharpness < wide.sharpness  # tighter Σ → smaller log-volume
+  assert tight.calibration > wide.calibration  # overconfident -> NEES blows up
+  # a tighter covariance has a smaller log-volume
+  assert tight.sharpness < wide.sharpness
 
 
 def test_non_pd_covariance_is_inf():
@@ -104,13 +105,13 @@ def test_anees_consistent_for_calibrated_draws():
   res = anees_consistency(nees, dof=dof)
   assert res.verdict == "consistent"
   assert res.lo < res.anees < res.hi
-  assert abs(res.anees - dof) < 0.5  # ANEES ≈ dof
+  assert abs(res.anees - dof) < 0.5  # ANEES close to dof
   assert res.n == 4000
 
 
 def test_anees_optimistic_when_overconfident():
   dof = 3
-  # error variance 3× what Σ claims → NEES inflated → over-confident.
+  # error variance 3x what covariance claims -> NEES inflated -> over-confident.
   nees = np.asarray(3.0 * chi2.rvs(df=dof, size=2000, random_state=RNG))
   res = anees_consistency(nees, dof=dof)
   assert res.verdict == "optimistic"
@@ -141,13 +142,13 @@ def test_anees_undefined_when_empty():
 
 
 def _relative_track(scale: float) -> tuple[list[GaussianStep], np.ndarray]:
-  """A track whose per-step Σ_t = 0.01·I; relative increment error injected
-  at `scale`·σ_rel so the windowed (dof-3) NEES is controllable."""
+  """A track whose per-step cov_t = 0.01*I; relative increment error injected
+  at `scale`*sigma_rel so the windowed (dof-3) NEES is controllable."""
   rng = np.random.default_rng(3)
   n = 400
   ts = np.linspace(0.0, 40.0, n)
   ref = np.column_stack([ts * 0.5, np.zeros(n), np.zeros(n)])
-  # Σ_rel over a 1-step window = Σ_i+Σ_j = 0.02·I → σ_rel = sqrt(0.02) per axis.
+  # cov_rel over a 1-step window = cov_i + cov_j = 0.02*I -> sigma_rel = sqrt(0.02) per axis.
   sigma_rel = np.sqrt(0.02)
   est = ref + rng.normal(scale=scale * sigma_rel / np.sqrt(2.0), size=ref.shape)
   steps = [

@@ -30,7 +30,7 @@ from smfeval.scoring.logscore import (
   translation_components,
 )
 from smfeval.scoring.pairwise import (
-  PROPRIETY_CAVEAT,
+  PAIR_NOTE,
   PairInputError,
   PairResult,
   pair_translation_nees,
@@ -58,7 +58,7 @@ SCORE_LABELS: dict[str, tuple[str, str]] = {
 }
 
 __all__ = [
-  "PROPRIETY_CAVEAT",
+  "PAIR_NOTE",
   "AneesResult",
   "BiasVarianceResult",
   "CalibrationResult",

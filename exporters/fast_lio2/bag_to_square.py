@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert /Belief (fast_lio/Belief) messages in a rosbag to SQUARE gaussian_se3.
+"""Convert /Belief (fast_lio/Belief) messages in a rosbag to SQUARE gaussian.
 
 Conventions are pinned by msg/Belief.msg:
   TANGENT_CONVENTION right_perturbation
@@ -27,9 +27,16 @@ import rosbag
 _TS = "{:.9f}"
 _V = "{:.17g}"
 
-ALGORITHM = "fast_lio2_belief"
-ALGORITHM_VERSION = "0"
+ALGORITHM = "fast_lio2"
 BODY_FRAME = "imu"
+# Bags recorded with an earlier version of the patch have a field "gauge" with
+# these names in place of the field "gauge_freedom".
+OLD_GAUGE_NAMES = {
+  "fixed": "none",
+  "gravity_yaw": "position_yaw",
+  "se3": "position_orientation",
+  "sim3": "position_orientation_scale",
+}
 
 
 def native_to_right_perturbation(quat_xyzw, cov):
@@ -61,15 +68,17 @@ def main():
     wrote_header = False
     for _, msg, _ in bag.read_messages(topics=[topic]):
       if not wrote_header:
-        gauge = (getattr(msg, "gauge", "") or "se3").strip()
+        if hasattr(msg, "gauge_freedom"):
+          gauge_freedom = msg.gauge_freedom
+        else:
+          gauge_freedom = OLD_GAUGE_NAMES[msg.gauge.strip() or "se3"]
         f.write("#%FORMAT SQUARE/0.4\n")
-        f.write("#%REPRESENTATION gaussian_se3\n")
+        f.write("#%REPRESENTATION gaussian\n")
         f.write("#%POSE_FRAME world\n")
         f.write(f"#%BODY_FRAME {BODY_FRAME}\n")
-        f.write(f"#%GAUGE {gauge}\n")
+        f.write(f"#%GAUGE_FREEDOM {gauge_freedom}\n")
         f.write("#%TIMESTAMP_UNIT seconds\n")
         f.write(f"#%ALGORITHM {ALGORITHM}\n")
-        f.write(f"#%ALGORITHM_VERSION {ALGORITHM_VERSION}\n")
         f.write("#%TANGENT_CONVENTION right_perturbation\n")
         f.write("#%TANGENT_ORDER translation_rotation\n")
         wrote_header = True

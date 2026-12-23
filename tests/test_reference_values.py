@@ -163,7 +163,7 @@ def test_interpolation_variance_is_the_gp_posterior():
 
 def test_pair_rejects_different_pose_frames():
   steps = [gauss_step(0.1 * k, np.full(3, float(k))) for k in range(15)]
-  a = square_header(Representation.GAUSSIAN_SE3, pose_frame="odom")
-  b = square_header(Representation.GAUSSIAN_SE3, pose_frame="map")
+  a = square_header(Representation.GAUSSIAN, pose_frame="odom")
+  b = square_header(Representation.GAUSSIAN, pose_frame="map")
   with pytest.raises(PairInputError, match="pose frames"):
     pair_translation_nees(a, steps, b, steps)

@@ -89,7 +89,7 @@ def test_ensemble_diagnostics_uniform_weights():
 
 
 def test_ensemble_diagnostics_log_weights_collapse():
-  """One particle dominant under log weights ⇒ N_eff ≈ 1."""
+  """One particle dominant under log weights -> N_eff close to 1."""
   n = 50
   particles = np.zeros((n, 7))
   particles[:, 6] = 1.0
@@ -150,8 +150,8 @@ def test_calibration_matches_nominal_when_data_is_drawn_from_predictive():
   assert res.n_coverage == n
   assert res.coverage_p > 0.01, f"coverage p={res.coverage_p}"
 
-  # z_translation = ‖L^-1 ρ‖ / √3. Under correct calibration ρ ~ N(0, Σ_t),
-  # so ‖z‖ has chi(df=3) distribution; mean ≈ 0.921, std ≈ 0.390 after /√3.
+  # z_translation = norm(L^-1 rho) / sqrt(3). Under correct calibration rho ~ N(0, cov_t),
+  # so norm(z) has chi(df=3) distribution; mean close to 0.921, std close to 0.390 after /sqrt(3).
   expected_mean = chi.mean(3) / np.sqrt(3)
   expected_std = chi.std(3) / np.sqrt(3)
   se_mean = expected_std / np.sqrt(n)
@@ -164,7 +164,7 @@ def test_calibration_matches_nominal_when_data_is_drawn_from_predictive():
 
 
 def test_calibration_coverage_is_anisotropic_via_mahalanobis():
-  """Calibrated reference drawn from an anisotropic Gaussian (σ_z 100× σ_xy) must
+  """Calibrated reference drawn from an anisotropic Gaussian (sigma_z 100x sigma_xy) must
   hit 90% coverage. An isotropic-ball coverage check would over-cover here
   because the ball radius is set by the wide axis, eating typical
   tight-axis residuals; the proper Mahalanobis ellipsoid handles it."""
@@ -202,15 +202,15 @@ def test_calibration_coverage_is_anisotropic_via_mahalanobis():
 
 def test_calibration_collapses_when_predictive_is_overconfident():
   """If we shrink the reported covariance by 1e6 while the truth still
-  deviates by σ_t, coverage must drop to ~0 and z must blow up. Mirrors the
-  failure mode observed when scoring filters that report Cramér–Rao-tight
+  deviates by sigma_t, coverage must drop to ~0 and z must blow up. Mirrors the
+  failure mode observed when scoring filters that report Cramér-Rao-tight
   covariance against real-world drift."""
   rng = np.random.default_rng(7)
   n = 200
   sigma_t = 0.1
   sigma_r = 0.01
   truth_cov = np.diag([sigma_t**2] * 3 + [sigma_r**2] * 3)
-  reported_cov = truth_cov / 1.0e6  # ~1000x tighter σ
+  reported_cov = truth_cov / 1.0e6  # ~1000x tighter sigma
 
   steps = []
   ref_ts = []
@@ -233,7 +233,7 @@ def test_calibration_collapses_when_predictive_is_overconfident():
     alpha=0.1,
   )
   assert res.coverage < 0.05
-  assert res.z_translation_mean > 100  # truth is hundreds of σ away
+  assert res.z_translation_mean > 100  # truth is hundreds of sigma away
 
 
 def test_calibration_runs_end_to_end():

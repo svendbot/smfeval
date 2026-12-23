@@ -1,79 +1,94 @@
-Diagnostics and caveats
-=======================
+Diagnoses
+=========
 
-The report ends with **diagnoses**. Each one says what was measured and what is
-worth checking. It names a cause only where a measurement separates it from the
-alternatives, so an over-confident filter is reported as such, without a guess
-at which noise term is to blame.
+The report ends with a list of diagnoses. Each one gives the numbers that triggered
+it and what is worth checking. A diagnosis names a cause only if a measurement
+rules out the other explanations. An overconfident filter, for example, is reported
+as overconfident, without a guess at which noise parameter is wrong.
 
-Track-frame bias vs variance
-----------------------------
+This page explains the measurements behind the diagnoses.
 
-Windowed translation error is split into a systematic **bias** and a random
-**variance** along track-frame axes (along / cross / vertical). The reported
+Constant offset or random spread
+--------------------------------
+
+With ``--calibration``, the change in position over a time window is compared with
+the same change in the reference. The mean of that error over all windows is a
+constant offset, called the bias. The rest averages out. The report gives
 
 .. math::
 
-   \text{bias\_fraction} = \frac{\lVert \text{bias} \rVert^2}{\mathrm{MSE}}
+   \text{bias\_fraction} = \frac{\lVert b \rVert^2}{\mathrm{MSE}},
 
-says whether the error is a fixable offset (close to 1) or irreducible noise
-(close to 0), and the dominant axis localises the channel:
+where :math:`b` is the mean error vector and :math:`\mathrm{MSE}` is the mean
+squared error. Near 1, almost all of the error is a constant offset, which can often
+be corrected. Near 0, there is almost no offset.
 
-- **vertical** — gravity alignment or initial attitude;
-- **along** — scale or time-offset (grows with speed);
-- **cross** — a lateral extrinsic or heading error.
+The direction of the offset suggests what to check:
 
-A few windows of slowly drifting errors also lean one way. The offset is
-therefore reported only when it is also significant (``bias_p`` below 0.01), with
-at most as many independent samples as windows fit end to end. On a run shorter
-than three windows nothing can be said.
+- **vertical**: gravity alignment and initial attitude;
+- **along** the direction of travel: scale and time offset;
+- **across** it: heading and lateral extrinsics.
 
-Uniform or uneven excess
-------------------------
+Slowly drifting errors also lean one way if there are only a few windows. An offset
+is therefore reported only if it is unlikely to be chance (``bias_p`` below 0.01).
+On a trajectory shorter than three windows, no offset is reported.
 
-One covariance scale error multiplies the mean and the median NEES alike. Their
-ratio, over its :math:`\chi^2_3` value, is ``tail_ratio``: 1 when a single factor
-explains the errors, larger when some poses are much worse than the rest.
-``heavy_tailed`` tests it against its sampling noise. Multiplying every covariance
-by :math:`k` helps in the first case and leaves most poses under-confident in the
-second. A Student-t belief (``--student-t``) scores better in both, so a better
-score alone does not show heavy tails.
+All poses or only some
+----------------------
+
+If the covariance is wrong by one factor, the mean and the median NEES grow by the
+same factor. ``tail_ratio`` is the mean divided by the median, scaled so that it is
+1 in this case. It is larger if some poses are much worse than the rest.
+``heavy_tailed`` is true if it is above 1 by more than chance explains.
+
+The two cases need different corrections. One factor can be corrected by
+multiplying every covariance by it. If only some poses are bad, that would make the
+filter underconfident on all the others. Look instead at when the NEES is high; the
+JSON report lists it for every pose under ``per_pose``.
+
+``--student-t`` replaces the Gaussian with a Student-t distribution, which allows
+for more large errors. It gives a better log score in both cases, so a better score
+does not by itself show that only some poses are bad.
 
 Alignment error
 ---------------
 
-The scores treat the fitted alignment as exact. ``sigma_ratio`` estimates its
-error at the scored poses, in units of the stated sigma. An alignment fitted on a
-short prefix (``--n_to_align``) can be metres off further along and make an honest
-filter look badly over-confident, so prefer fitting on all poses unless the prefix
-is long and has turns in it.
+``sigma_ratio`` is the estimated error of the alignment at the scored poses, divided
+by the standard deviation the filter states. The scores treat the alignment as
+exact, so a large ratio makes an honest filter look overconfident. This happens most
+often when the alignment is fitted on a short start of the trajectory; see
+:doc:`alignment`.
 
-Synchronization risk
---------------------
+Timestamp gaps
+--------------
 
-Nearest-neighbour timestamp matching can leave slop between an estimate pose and
-its reference partner. The sync-risk score
+By default, each estimated pose is compared with the reference pose nearest in time.
+The robot moves during the time between the two, and that distance is counted as
+error. The report compares it with the stated uncertainty:
 
 .. math::
 
-   r = \frac{\lVert v_\mathrm{ref} \rVert \, |\Delta t|}{\sigma_\mathrm{trans}}
+   r = \frac{v \, \Delta t}{\sigma},
 
-measures the position error that slop induces, relative to the belief's own
-translation sigma; pairs above :math:`\sim 0.3` are flagged. The slip adds to the
-error and looks like over-confidence, so when many pairs fire, re-score with
-``--sync=interpolate_ref`` (a GP on :math:`SE(3)` queried at each estimate
-timestamp). Estimates that fall inside a reference gap
-longer than 2.2 kernel length scales are dropped, not interpolated; for a
-reference slower than about 5 Hz raise ``--sync_length_scale`` to match.
+where :math:`v` is the speed of the reference, :math:`\Delta t` is the time between
+the two poses, and :math:`\sigma` is the standard deviation of the position that the
+filter states. If more than 1% of the poses have :math:`r` above 0.3, the report
+lists ``sync_risk``.
 
-Reading the confidence intervals
---------------------------------
+``--sync=interpolate_ref`` avoids the gaps by interpolating the reference at the
+time of each estimate. Estimates that fall in a long gap in the reference are left
+out, because there is nothing to interpolate from. If the reference is slower than
+about 5 Hz, raise ``--sync_length_scale``, or too many poses are left out.
 
-Scores are evaluated prequentially, so the per-step series is autocorrelated:
-drift accumulates, and regimes (loop closure, degeneracy exit) persist for many
-frames. An iid bootstrap therefore under-covers. ``smfeval`` reports each
-aggregate with a **stationary bootstrap** interval (Politis & Romano 1994) and
-prints the mean **block length** (Politis & White 2004) next to it. The block
-length is a temporal-dependence diagnostic: a large value means few effectively
-independent samples, so treat the interval — not the point estimate — as the
-result.
+Confidence intervals
+--------------------
+
+Each mean score has a 95% confidence interval. Consecutive scores are similar, so
+an interval that treated them as independent would be too narrow. ``smfeval`` uses
+the stationary bootstrap (Politis & Romano, 1994), which resamples blocks of
+consecutive poses instead of single poses.
+
+The report prints the mean block length next to each interval. A long block means
+the scores change slowly, so there are few independent values, and the interval is
+wide. If two filters have overlapping intervals, the difference between their means
+may be chance.

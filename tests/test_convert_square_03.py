@@ -41,6 +41,12 @@ def _write_03(path: Path, header: SquareHeader, steps: list) -> Path:
     write_header(f, header)
     write_steps(f, steps, header)
   text = path.read_text().replace(FORMAT_VERSION, "SQUARE/0.3")
+  text = text.replace(
+    "REPRESENTATION gaussian\n", "REPRESENTATION gaussian_se3\n"
+  )
+  text = text.replace("GAUGE_FREEDOM position_orientation\n", "GAUGE se3\n")
+  name = f"#%ALGORITHM {header.algorithm}"
+  text = text.replace(name, f"{name}_belief\n#%ALGORITHM_VERSION 0")
   order = "#%TANGENT_ORDER translation_rotation\n"
   path.write_text(text.replace(order, order + "#%ROTATION_PARAM axis_angle\n"))
   return path

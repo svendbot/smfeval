@@ -10,7 +10,7 @@ index 2c360de..6abba6b 100755
 +
 +    // Fill pose.covariance with the active IKFoM filter's 6x6 SE(3) pose
 +    // block in (pos, rot) tangent order. Matches REP-103 nav_msgs layout
-+    // and SQUARE gaussian_se3 TANGENT_ORDER=translation_rotation.
++    // and SQUARE gaussian TANGENT_ORDER=translation_rotation.
 +    if (use_imu_as_input)
 +    {
 +        const auto& P = kf_input.get_P();

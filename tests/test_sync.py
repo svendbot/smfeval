@@ -96,7 +96,7 @@ def test_sync_risk_grows_with_velocity():
     est_ts=est_ts,
     tangent_order=TangentOrder.TRANS_ROT,
   )
-  # |v|=10 m/s, dt=5e-3, σ=1 → r ≈ 0.05
+  # |v|=10 m/s, dt=5e-3, sigma=1 -> r close to 0.05
   assert np.allclose(r[1], 10.0 * 0.005 / 1.0, atol=1e-6)
 
 

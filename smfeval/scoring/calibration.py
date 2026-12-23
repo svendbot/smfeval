@@ -71,7 +71,7 @@ def _whitened_translation_residual(
 
   Under Gaussian predictives :math:`\Sigma_t` is read from the step; for
   ensembles the weighted sample covariance plays its role (the Gaussian fit
-  to the support — exact under Gaussian ensembles, defensible otherwise).
+  to the particles, which is exact only if they are Gaussian).
   From the same ``z`` callers derive both the squared Mahalanobis distance
   :math:`z^\top z \sim \chi^2_3` (used for the ellipsoidal coverage check) and
   the dim-normalised z-score :math:`\lVert z\rVert / \sqrt{d}` (a scaled

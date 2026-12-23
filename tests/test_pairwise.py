@@ -29,7 +29,7 @@ from tests._strategies import spd6, vec
 
 def _header(
   convention: TangentConvention = TangentConvention.RIGHT,
-  representation: Representation = Representation.GAUSSIAN_SE3,
+  representation: Representation = Representation.GAUSSIAN,
   body_frame: str = "lidar",
 ) -> SquareHeader:
   return square_header(
@@ -157,8 +157,8 @@ def test_rejects_non_gaussian_input():
     for i in range(15)
   ]
   gauss = _gauss_traj(rng, n=15)
-  det_header = _header(representation=Representation.DETERMINISTIC)
-  with pytest.raises(PairInputError, match="gaussian_se3"):
+  det_header = _header(representation=Representation.POSES_ONLY)
+  with pytest.raises(PairInputError, match="gaussian"):
     pair_translation_nees(det_header, det, _header(), gauss)
 
 
