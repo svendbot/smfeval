@@ -10,16 +10,21 @@ score it under :math:`N(0, \Sigma_A + \Sigma_B)`:
      = d^\top (\Sigma_A + \Sigma_B)^{-1} d
      \sim \chi^2_3 \quad \text{(translation slice, median 2.366)}.
 
-An elevated pairwise NEES certifies overconfidence with no reference
-consulted — the structural advantage over reference-only evaluation.
+With no reference consulted, an elevated pairwise NEES certifies that *at
+least one* of the two filters is overconfident. It does not say which.
 
-Propriety caveat (applies to every number this module emits): the
-pairwise score is strictly proper only if the reference filter's stated
-:math:`\Sigma` is its true error covariance and the two filters' errors
-are independent. Both violations push *conservative*: an understated
-:math:`\Sigma_B` shrinks :math:`\Sigma_\mathrm{eff}`, and common-mode
-error cancels in :math:`d`. :math:`\mathrm{NEES}_\mathrm{pair}` is
-therefore a LOWER BOUND on miscalibration. Quantitatively, if A
+What the number bounds (applies to everything this module emits): with
+independent errors the expected NEES scale is an average of the two filters'
+own scale gaps, weighted by their published covariances, so it cannot exceed
+the larger one. :math:`k_\mathrm{pair}` is therefore a LOWER BOUND on the
+scale gap of the *worse* filter, not of A. In particular an overconfident B
+raises the statistic (an understated :math:`\Sigma_B` shrinks
+:math:`\Sigma_\mathrm{eff}`) even when A is perfectly calibrated.
+Positively correlated (common-mode) error cancels in :math:`d` and only
+lowers it further. Negatively correlated error would break the bound.
+
+Reading the score as a proper score *of A* additionally requires B's stated
+:math:`\Sigma` to be its true error covariance. Quantitatively, if A
 understates its covariance by a factor :math:`k` against an otherwise
 calibrated B with equal *true* error covariance, the pairwise NEES
 concentrates on :math:`(2k/(k+1))\,\chi^2_3`; with equal *published*
@@ -41,33 +46,33 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.stats import chi2
 
-from smfeval.align import fit_alignment, propagate_step
+from smfeval.align import align_mode_for_pair, fit_alignment, propagate_step
+from smfeval.align.fit import AlignMode
 from smfeval.format import (
+  InputError,
   Representation,
   SquareHeader,
-  TangentConvention,
-  TangentOrder,
 )
 from smfeval.scoring.logscore import (
   AneesResult,
   anees_consistency,
   batched_score_components,
 )
-from smfeval.se3.lie import pose_residual, trans_slice
+from smfeval.se3.lie import is_positive_definite, pose_residual, trans_slice
 from smfeval.steps import GaussianStep, Step
 from smfeval.sync import match_timestamps
 
 PROPRIETY_CAVEAT = (
-  "propriety caveat: pairwise scores are strictly proper only under a\n"
-  "honest reference sigma and independent errors; both violations push\n"
-  "conservative, so NEES_pair lower-bounds miscalibration."
+  "propriety caveat: an elevated NEES_pair means at least one of the two\n"
+  "filters is overconfident, not which one. With independent errors k\n"
+  "lower-bounds the scale gap of the worse filter; shared error lowers it."
 )
 
 _CHI2_MED_3 = float(chi2.ppf(0.5, df=3))
 _CHI2_MED_1 = float(chi2.ppf(0.5, df=1))
 
 
-class PairInputError(ValueError):
+class PairInputError(InputError):
   """The two trajectories cannot be scored against each other as-is."""
 
 
@@ -81,11 +86,12 @@ class PairResult:
   nees: np.ndarray  # (n,) translation NEES_pair (nan where unscorable)
   nees_axis: np.ndarray  # (n, 3) per-axis NEES from diagonal variances
   log_score_mean: float  # mean pairwise Gaussian -log p (translation)
+  align_mode: AlignMode  # the wider of the two declared gauge freedoms
   anees: AneesResult = field(repr=False)
 
   @property
   def k_pair(self) -> float:
-    """median(nees) / chi2_med(3); lower bound on the scale gap."""
+    """median(nees) / chi2_med(3); lower bound on the worse filter's gap."""
     return self.anees.median / _CHI2_MED_3
 
   @property
@@ -115,8 +121,8 @@ def pair_translation_nees(
 ) -> PairResult:
   """Score filter A against filter B with no reference.
 
-  A is aligned to B (SE(3) Umeyama on matched translations), then each
-  matched pose pair contributes a translation NEES under the summed
+  A is aligned to B on matched translations, over the wider of the two
+  declared gauge freedoms, then each matched pose pair contributes a translation NEES under the summed
   covariance. Raises :class:`PairInputError` when the inputs are not
   two gaussian_se3 trajectories in the same frames/convention with at
   least ``min_matched`` timestamp matches.
@@ -143,11 +149,11 @@ def pair_translation_nees(
     "A in B's body frame",
   )
 
-  order_a = header_a.tangent_order or TangentOrder.TRANS_ROT
-  order_b = header_b.tangent_order or TangentOrder.TRANS_ROT
+  order_a = header_a.order
+  order_b = header_b.order
   # Both headers declare the same convention (checked above); the residual
   # must be the perturbation those covariances are the covariance of.
-  convention = header_a.tangent_convention or TangentConvention.RIGHT
+  convention = header_a.convention
 
   ts_a = np.array([s.timestamp for s in steps_a])
   ts_b = np.array([s.timestamp for s in steps_b])
@@ -163,7 +169,7 @@ def pair_translation_nees(
   fit = fit_alignment(
     np.array([s.translation for s in a]),
     np.array([s.translation for s in b]),
-    mode="se3",
+    mode=align_mode_for_pair(header_a.gauge, header_b.gauge),
   )
   a = [
     propagate_step(
@@ -192,17 +198,21 @@ def pair_translation_nees(
       convention,
     )
     d[k] = xi[ti_a]
-    cov[k] = sa.covariance[ti_a, ti_a] + sb.covariance[ti_b, ti_b]
+    blocks = np.stack([sa.covariance[ti_a, ti_a], sb.covariance[ti_b, ti_b]])
+    # Checked per filter: an indefinite block can hide in a valid sum.
+    if is_positive_definite(blocks).all():
+      cov[k] = blocks.sum(axis=0)
 
   # batched scoring over the staged (n,3) / (n,3,3) arrays
   nees, calib, sharp = batched_score_components(d, cov)
   logs = calib + sharp
-  nees_ax = np.full((n, 3), np.nan)
-  var = cov[:, [0, 1, 2], [0, 1, 2]]
-  pos = np.isfinite(nees) & (var > 0).all(axis=1)
-  nees_ax[pos] = d[pos] ** 2 / var[pos]
+  nees_ax = d**2 / np.diagonal(cov, axis1=1, axis2=2)
 
   fin = np.isfinite(nees)
+  _require(
+    bool(fin.any()),
+    "no matched pose has a positive-definite covariance in both files",
+  )
   anees = anees_consistency(nees, dof=3, alpha=alpha)
   return PairResult(
     n_matched=m.n_matched,
@@ -212,6 +222,7 @@ def pair_translation_nees(
     med_d_norm=_med(np.linalg.norm(d, axis=1)),
     nees=nees,
     nees_axis=nees_ax,
-    log_score_mean=float(np.mean(logs[fin])) if fin.any() else float("nan"),
+    log_score_mean=float(np.mean(logs[fin])),
+    align_mode=fit.mode,
     anees=anees,
   )

@@ -15,6 +15,7 @@ from smfeval.format import (
   TangentConvention,
   TangentOrder,
 )
+from smfeval.se3 import pose_matrix, rot_to_quat_xyzw, se3_exp
 from smfeval.steps import DeterministicStep, GaussianStep
 
 Q_ID = np.array([0.0, 0.0, 0.0, 1.0])
@@ -72,3 +73,27 @@ def det_step(timestamp: float, translation: np.ndarray) -> DeterministicStep:
     translation=np.asarray(translation, dtype=float),
     quat_xyzw=Q_ID,
   )
+
+
+def ar1(
+  rng: np.random.Generator, n: int, rho: float, dims: tuple[int, ...] = ()
+) -> np.ndarray:
+  """Stationary unit-variance AR(1) series of shape (n, *dims)."""
+  x = rng.standard_normal((n, *dims))
+  for k in range(1, n):
+    x[k] = rho * x[k - 1] + np.sqrt(1.0 - rho**2) * x[k]
+  return x
+
+
+def draw_from_belief(
+  translation: np.ndarray,
+  quat_xyzw: np.ndarray,
+  cov: np.ndarray,
+  convention: TangentConvention,
+  rng: np.random.Generator,
+) -> tuple[np.ndarray, np.ndarray]:
+  """Sample a pose (translation, quaternion) from a trans_rot tangent belief."""
+  E = se3_exp(np.linalg.cholesky(cov) @ rng.standard_normal(6))
+  T = pose_matrix(translation, quat_xyzw)
+  T_obs = E @ T if convention is TangentConvention.LEFT else T @ E
+  return T_obs[:3, 3], rot_to_quat_xyzw(T_obs[:3, :3])

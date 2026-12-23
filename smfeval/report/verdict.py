@@ -18,7 +18,7 @@ loose. The reported per-axis factor is therefore always :math:`\ge 1` and
 ``scale_direction`` says which way it points.
 
 Whether a gap is reported at all comes from the two-sided ANEES
-:math:`\chi^2` interval, so a filter within sampling noise of calibrated
+:math:`\chi^2` interval (on the effective sample size), so a filter within sampling noise of calibrated
 prints "consistent" even when k is not exactly 1.
 """
 
@@ -47,6 +47,7 @@ class NeesVerdict:
   nominal_coverage: float
   dof: int
   anees: AneesResult
+  n_unusable: int = 0  # matched poses with no usable covariance, not scored
 
   @property
   def median_nees(self) -> float:
@@ -100,6 +101,7 @@ class NeesVerdict:
       "nominal_coverage": self.nominal_coverage,
       "dof": self.dof,
       "n": self.n,
+      "n_unusable": self.n_unusable,
       "direction": self.direction,
       "anees": self.anees.to_dict(),
     }
@@ -112,6 +114,7 @@ def nees_verdict(
   nominal: float = 0.90,
   alpha: float = 0.05,
   anees: AneesResult | None = None,
+  n_unusable: int = 0,
 ) -> NeesVerdict:
   """Summarize a per-pose NEES series into the three-line verdict.
 
@@ -132,6 +135,7 @@ def nees_verdict(
     nominal_coverage=nominal,
     dof=dof,
     anees=res,
+    n_unusable=n_unusable,
   )
 
 
@@ -153,15 +157,19 @@ def render_nees_verdict(v: NeesVerdict) -> str:
       f"covariance scale gap k = {_fmt(v.k)}, "
       f"~{_fmt(v.per_axis_factor)}x {v.scale_direction} per axis"
     )
-  return "\n".join(
-    [
-      f"median NEES {_fmt(v.median_nees)}   "
-      f"(calibrated: {v.calibrated_median:.2f})",
-      gap,
-      f"{pct}% coverage: {v.coverage:.3f}  "
-      f"(calibrated: {v.nominal_coverage:.3f})",
-    ]
-  )
+  lines = [
+    f"median NEES {_fmt(v.median_nees)}   "
+    f"(calibrated: {v.calibrated_median:.2f})",
+    gap,
+    f"{pct}% coverage: {v.coverage:.3f}  "
+    f"(calibrated: {v.nominal_coverage:.3f})",
+  ]
+  if v.n_unusable:
+    lines.append(
+      f"warning: scored {v.n} of {v.n + v.n_unusable} poses; the other "
+      f"{v.n_unusable} have a covariance that is not positive definite"
+    )
+  return "\n".join(lines)
 
 
 def pair_verdict_dict(res: PairResult, v: NeesVerdict, caveat: str) -> dict:
@@ -171,6 +179,7 @@ def pair_verdict_dict(res: PairResult, v: NeesVerdict, caveat: str) -> dict:
     "n_scored": res.n_scored,
     "join_frac": res.join_frac,
     "gap_median_ms": res.gap_median_ms,
+    "align_mode": res.align_mode,
     "med_d_norm_m": res.med_d_norm,
     "log_score_mean": res.log_score_mean,
     "k_pair_lower_bound": res.k_pair,
@@ -181,7 +190,7 @@ def pair_verdict_dict(res: PairResult, v: NeesVerdict, caveat: str) -> dict:
 
 
 def render_pair_verdict(res: PairResult, v: NeesVerdict, *, caveat: str) -> str:
-  """Pair variant: k only lower-bounds the gap (see the propriety caveat)."""
+  """Pair variant: k lower-bounds the worse filter's gap (see the caveat)."""
   if v.direction == "consistent":
     gap = f"pairwise scale gap k >= {_fmt(v.k)}  (lower bound)"
   else:

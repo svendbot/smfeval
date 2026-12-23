@@ -7,14 +7,12 @@ for the position error, so miscalibration findings should be tempered.
 
 import numpy as np
 
-from smfeval.format import TangentOrder, WeightFormat
-from smfeval.se3.lie import trans_slice
+from smfeval.format import TangentConvention, TangentOrder
 from smfeval.steps import (
   DeterministicStep,
   EnsembleStep,
   GaussianStep,
   Step,
-  log_normalized_weights,
 )
 
 # Risk above which a matched pair is counted as excess in the report; the
@@ -33,41 +31,20 @@ def _ref_velocity(ref_ts: np.ndarray, ref_pos: np.ndarray) -> np.ndarray:
   return v
 
 
-def _ensemble_weighted_mean_var(
-  positions: np.ndarray,
-  weights: np.ndarray,
-  weight_format: WeightFormat,
-  normalized: bool,
-) -> tuple[np.ndarray, np.ndarray]:
-  """Weighted mean/variance under the header's declared weight format."""
-  w = np.exp(log_normalized_weights(weights, weight_format, normalized))
-  mean = w @ positions
-  diff = positions - mean
-  var = (w[:, None] * diff * diff).sum(axis=0)
-  return mean, var
-
-
 def _trans_sigma(
-  step: Step,
-  order: TangentOrder | None,
-  weight_format: WeightFormat,
-  weights_normalized: bool,
+  step: Step, order: TangentOrder, convention: TangentConvention
 ) -> float:
   """Predictive translation 1-sigma in metres, or nan when there is none."""
   match step:
     case GaussianStep():
-      ti = trans_slice(order or TangentOrder.TRANS_ROT)
-      cov_t = step.covariance[ti, ti]
-      return float(np.sqrt(max(np.trace(cov_t) / 3.0, 0.0)))
+      cov_p = step.position_covariance(order, convention)
+      return float(np.sqrt(max(np.trace(cov_p) / 3.0, 0.0)))
     case EnsembleStep():
       positions = step.particles[:, :3]
-      if step.weights is not None:
-        _, var = _ensemble_weighted_mean_var(
-          positions, step.weights, weight_format, weights_normalized
-        )
-      else:
-        var = positions.var(axis=0)
-      return float(np.sqrt(max(var.mean(), 0.0)))
+      var = np.average(
+        (positions - step.translation) ** 2, axis=0, weights=step.probabilities
+      )
+      return float(np.sqrt(var.mean()))
     case DeterministicStep():
       return float("nan")
 
@@ -80,9 +57,8 @@ def sync_risk(
   ref_indices: np.ndarray,
   est_ts: np.ndarray,
   t_offset: float = 0.0,
-  tangent_order: TangentOrder | None = None,
-  weight_format: WeightFormat = WeightFormat.LINEAR,
-  weights_normalized: bool = True,
+  tangent_order: TangentOrder = TangentOrder.TRANS_ROT,
+  tangent_convention: TangentConvention = TangentConvention.RIGHT,
 ) -> np.ndarray:
   r"""Per-pair sync risk :math:`\lVert v_\mathrm{ref}\rVert \cdot |\Delta t| / \sigma_\mathrm{trans}`.
 
@@ -95,9 +71,7 @@ def sync_risk(
   speeds = np.linalg.norm(velocities, axis=1)
   out = np.full(len(est_indices), np.nan)
   for k, (ei, gi) in enumerate(zip(est_indices, ref_indices, strict=True)):
-    sigma = _trans_sigma(
-      est_steps[ei], tangent_order, weight_format, weights_normalized
-    )
+    sigma = _trans_sigma(est_steps[ei], tangent_order, tangent_convention)
     if not np.isfinite(sigma) or sigma <= 0:
       continue
     dt = abs((est_ts[ei] + t_offset) - ref_ts[gi])

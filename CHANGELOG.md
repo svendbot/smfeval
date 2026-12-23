@@ -4,6 +4,44 @@
 
 ### Fixed
 
+- `pair` no longer claims to bound filter A's miscalibration. An understated
+  covariance in B raises the pairwise NEES rather than lowering it, so an
+  honest A was reported overconfident against a tight B. The statistic bounds
+  the worse of the two filters; the caveat, help, and docs now say so.
+- `pair` aligns over the wider of the two declared gauges instead of always
+  SE(3). Two honest filters differing by a `sim3` scale read as k = 932.
+- CRPS, the energy score, sync risk, and the `--rpe-window` metrics use the
+  world-frame position covariance. They compared world-frame errors with the
+  raw tangent block, so an honest anisotropic belief scored a windowed ANEES
+  of 100 (instead of 3) after a 90 degree turn. `--consume-ref-cov` maps the
+  reference covariance onto the left tangent for `left_perturbation` input.
+- The four exporters rotate the filters' world-frame position covariance into
+  the body frame that `right_perturbation` declares. FAST-LIO2 on
+  christ-church-03 moves from k = 441 to 416. **SQUARE files written by the
+  earlier converters are mislabelled and should be converted again.**
+- `score` works on `ensemble_se3` files. It raised `AttributeError` on every
+  one, because alignment needs a point estimate and particles have none; it is
+  now fitted to the weighted mean position.
+- Particle weights reach every ensemble score. CRPS, energy, interval, and
+  coverage treated all particles as equally likely.
+- ANEES intervals and the coverage p-value use the effective sample size
+  (n over the autocorrelation time). Honest errors with lag-1 correlation 0.9
+  were called miscalibrated 50% of the time at alpha = 0.05.
+- `--n_to_align N` scores only the poses after the first N, as documented. It
+  still scored the poses it had fitted.
+- `--sync=interpolate_ref` drops estimates inside reference gaps longer than
+  2.2 kernel length scales. The GP had reverted to its prior there and the
+  poses were scored against a fabricated reference, up to metres off.
+- The z-score line prints its calibrated values (0.92, 0.39) instead of
+  labelling every calibrated filter "(under-confident)".
+- `score --json` prints a single JSON document under `--rpe-window`,
+  `--calibration`, and `--student-t`; the first and last are now in the report.
+- Poses whose covariance is not positive definite are left out of every score
+  alike and counted in the output; if none is usable the verb fails. Matrices
+  with two negative eigenvalues no longer pass as positive definite.
+- Malformed sidecar conventions, body-frame transforms, and ESS files are
+  reported as errors, not tracebacks. `--cov` with an estimate that already
+  carries covariances is rejected instead of ignored.
 - Scoring now uses the residual in the perturbation convention the header
   declares. Every scoring rule previously assumed `right_perturbation` and
   scored `log(T_est^-1 T_ref)` against a `left_perturbation` covariance, which
@@ -31,6 +69,9 @@
 
 ### Removed
 
+- `ensemble_diagnostics()` and `sync_risk()` no longer take the weight format
+  and normalization: `EnsembleStep` carries `weight_format` and exposes
+  `probabilities` and `n_eff`. `steps.log_normalized_weights` is gone.
 - The PIT/KS calibration check. The report's `calibration` section now carries
   `coverage_p` (exact two-sided binomial test of the ellipsoidal hit rate
   against the nominal level) and `n_coverage` in place of `ks_p_translation`;
@@ -40,12 +81,18 @@
 
 - Report schema version 2.0 -> 3.0: `calibration.ks_p_translation` removed,
   `calibration.coverage_p` / `calibration.n_coverage` added, and `sync.risk_n`
-  (pairs with a defined sync risk) added. Sync-risk excess fractions are now
+  (pairs with a defined sync risk) added. Also new: top-level `poses`,
+  `relative_crps`, and `student_t`, and `n_eff` beside every significance test. Sync-risk excess fractions are now
   reported over `risk_n` rather than `n_matched`.
 - The `nees` / `pair` verdict dict gains `scale_direction` ("too tight" /
   "too loose" / "undefined"), derived from k rather than from the ANEES word so
   it can never contradict the factor beside it. `per_axis_factor` is now a
   magnitude >= 1 in both directions.
+- Readers reject decreasing timestamps, a `FORMAT` other than SQUARE/0.3, and a
+  `TIMESTAMP_UNIT` other than seconds. `validate --strict` also fails empty
+  files, non-unit quaternions, and unusable ensemble rows.
+- `uv.lock` is committed and CI installs from it; publishing runs the full test
+  workflow first.
 - Regression goldens store floats rounded to 12 significant digits, so
   `UPDATE_FIXTURES=1` is a no-op on a machine whose BLAS sums in a different
   order instead of rewriting the last digit or two. The digits dropped were

@@ -108,6 +108,75 @@ def _flat_top_window(z: np.ndarray) -> np.ndarray:
   return out
 
 
+@dataclass
+class _Spectrum:
+  """Flat-top lag-window sums of a series' autocovariance."""
+
+  variance: float  # R(0)
+  long_run_variance: float  # sum_k lambda(k/M) R(k)
+  weighted_lag: float  # sum_k lambda(k/M) |k| R(k)
+
+
+def _flat_top_spectrum(values: np.ndarray | list[float]) -> _Spectrum | None:
+  """Steps 1-3 of Politis & White (2004); None when there is no signal.
+
+  See :func:`politis_white_block_length` for the algorithm. ``None`` covers
+  series too short to estimate from and (numerically) constant ones.
+  """
+  x = np.asarray(values, dtype=float)
+  n = x.size
+  if n < 8:
+    return None
+  scale = float(max(np.max(np.abs(x)), 1.0))
+  if float(np.ptp(x)) <= 1e-12 * scale:
+    return None
+  x = x - x.mean()
+  var0 = float(np.dot(x, x) / n)
+  if var0 <= 0.0:
+    return None
+
+  log10n = np.log10(max(n, 2))
+  K_n = max(5, int(np.ceil(np.sqrt(log10n))))
+  M_max = max(K_n + 1, min(int(np.ceil(np.sqrt(n))) + K_n, n - 1))
+  R = _autocov(x, M_max)
+  rho = R / R[0]
+  threshold = 2.0 * np.sqrt(log10n / n)
+
+  k_star = 0
+  for k in range(1, M_max - K_n + 2):
+    if np.all(np.abs(rho[k : k + K_n]) < threshold):
+      k_star = k
+      break
+  if k_star == 0:
+    k_star = max(1, M_max // 2)
+
+  # Clamp M to M_max so R[|ks|] stays within the precomputed
+  # autocovariance array. Under strong autocorrelation k_star can land
+  # above M_max/2, which would otherwise make 2*k_star exceed M_max.
+  M = int(min(max(2 * k_star, 2), M_max))
+  ks = np.arange(-M, M + 1)
+  R_k = R[np.abs(ks)]
+  w = _flat_top_window(ks / M)
+  G_hat = float(np.sum(w * np.abs(ks) * R_k))
+  sigma_inf_sq = float(np.sum(w * R_k))
+  return _Spectrum(float(R[0]), sigma_inf_sq, G_hat)
+
+
+def autocorrelation_time(values: np.ndarray | list[float]) -> float:
+  r"""Integrated autocorrelation time :math:`\tau = \sigma_\infty^2 / R(0)`.
+
+  ``n`` serially dependent values carry the information of ``n / tau``
+  independent ones about their mean. Clamped to :math:`[1, n]`, so apparent
+  anti-correlation is never credited as extra evidence; 1.0 when the series
+  is too short or constant.
+  """
+  spec = _flat_top_spectrum(values)
+  if spec is None:
+    return 1.0
+  tau = spec.long_run_variance / spec.variance
+  return float(np.clip(tau, 1.0, float(len(values))))
+
+
 def politis_white_block_length(values: np.ndarray | list[float]) -> float:
   r"""Politis & White (2004) optimal mean block length for the stationary bootstrap.
 
@@ -138,47 +207,12 @@ def politis_white_block_length(values: np.ndarray | list[float]) -> float:
   signal (constant series, zero variance, indefinite spectral
   estimate). Clamped to :math:`[1, N]`.
   """
-  x = np.asarray(values, dtype=float)
-  n = x.size
-  if n < 8:
+  spec = _flat_top_spectrum(values)
+  if spec is None or spec.long_run_variance <= 0.0 or spec.weighted_lag <= 0.0:
     return 1.0
-  scale = float(max(np.max(np.abs(x)), 1.0))
-  if float(np.ptp(x)) <= 1e-12 * scale:
-    return 1.0
-  x = x - x.mean()
-  var0 = float(np.dot(x, x) / n)
-  if var0 <= 0.0:
-    return 1.0
-
-  log10n = np.log10(max(n, 2))
-  K_n = max(5, int(np.ceil(np.sqrt(log10n))))
-  M_max = max(K_n + 1, min(int(np.ceil(np.sqrt(n))) + K_n, n - 1))
-  R = _autocov(x, M_max)
-  rho = R / R[0]
-  threshold = 2.0 * np.sqrt(log10n / n)
-
-  k_star = 0
-  for k in range(1, M_max - K_n + 2):
-    if np.all(np.abs(rho[k : k + K_n]) < threshold):
-      k_star = k
-      break
-  if k_star == 0:
-    k_star = max(1, M_max // 2)
-
-  # Clamp M to M_max so R[|ks|] stays within the precomputed
-  # autocovariance array. Under strong autocorrelation k_star can land
-  # above M_max/2, which would otherwise make 2*k_star exceed M_max.
-  M = int(min(max(2 * k_star, 2), M_max))
-  ks = np.arange(-M, M + 1)
-  R_k = R[np.abs(ks)]
-  w = _flat_top_window(ks / M)
-  G_hat = float(np.sum(w * np.abs(ks) * R_k))
-  sigma_inf_sq = float(np.sum(w * R_k))
-
-  if sigma_inf_sq <= 0.0 or G_hat <= 0.0:
-    return 1.0
-  D_SB = 2.0 * sigma_inf_sq**2
-  b = (2.0 * G_hat**2 / D_SB) ** (1.0 / 3.0) * n ** (1.0 / 3.0)
+  n = len(values)
+  D_SB = 2.0 * spec.long_run_variance**2
+  b = (2.0 * spec.weighted_lag**2 / D_SB) ** (1.0 / 3.0) * n ** (1.0 / 3.0)
   return float(np.clip(b, 1.0, float(n)))
 
 

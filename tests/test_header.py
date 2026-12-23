@@ -75,6 +75,19 @@ def test_invalid_gauge_rejected():
     _parse(COMMON.format(rep="deterministic", gauge="bogus"))
 
 
+@pytest.mark.parametrize(
+  ("old", "new", "match"),
+  [
+    (FORMAT_VERSION, "SQUARE/99", "unsupported FORMAT"),
+    ("UNIT seconds", "UNIT nanoseconds", "unsupported TIMESTAMP_UNIT"),
+  ],
+)
+def test_unreadable_version_or_unit_rejected(old, new, match):
+  text = COMMON.format(rep="deterministic", gauge="fixed")
+  with pytest.raises(FormatError, match=match):
+    _parse(text.replace(old, new))
+
+
 def test_missing_common_field():
   text = COMMON.format(rep="deterministic", gauge="fixed")
   text = text.replace("#%GAUGE fixed\n", "")

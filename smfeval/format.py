@@ -8,6 +8,10 @@ class FormatError(ValueError):
   pass
 
 
+class InputError(ValueError):
+  """The inputs parsed, but cannot be scored as asked."""
+
+
 class Representation(str, Enum):
   GAUSSIAN_SE3 = "gaussian_se3"
   ENSEMBLE_SE3 = "ensemble_se3"
@@ -55,6 +59,16 @@ class SquareHeader:
   weight_format: WeightFormat | None = None
   weights_normalized: bool | None = None
   particle_count_hint: int | None = None
+
+  @property
+  def order(self) -> TangentOrder:
+    """Declared tangent order, or the default where none applies."""
+    return self.tangent_order or TangentOrder.TRANS_ROT
+
+  @property
+  def convention(self) -> TangentConvention:
+    """Declared perturbation convention, or the default where none applies."""
+    return self.tangent_convention or TangentConvention.RIGHT
 
 
 @dataclass

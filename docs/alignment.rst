@@ -37,4 +37,4 @@ Removing the bias
 remainder, so the scored poses never enter the fit. Pass ``--n_to_align``
 whenever the report warns that many DoF were removed over a short trajectory;
 the warning fires when the trajectory length is small relative to the degrees
-of freedom removed.
+of freedom removed. :math:`N` must be at least 3 and leave poses to score.

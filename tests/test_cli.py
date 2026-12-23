@@ -1,3 +1,5 @@
+import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -8,9 +10,10 @@ from smfeval.format import (
   Gauge,
   Representation,
   SquareHeader,
+  WeightFormat,
 )
-from smfeval.io import write_header, write_steps
-from smfeval.steps import GaussianStep
+from smfeval.io import load_square, write_header, write_steps
+from smfeval.steps import EnsembleStep, GaussianStep
 from tests._factories import det_step as _det_step
 from tests._factories import gauss_step, square_header
 
@@ -359,8 +362,6 @@ def test_score_body_frame_transform_applied(
   # Same positions in both; estimate orientations rotated 90° about z relative
   # to reference (which is identity). The body-frame transform R = R_z(-π/2) should
   # bring them into agreement so scoring proceeds without saturating.
-  import json as _json
-
   n = 30
   ts = np.linspace(0.0, 3.0, n)
   pos = np.column_stack([ts * 0.5, np.zeros(n), np.zeros(n)])
@@ -380,9 +381,7 @@ def test_score_body_frame_transform_applied(
   # T_est_body__ref_body: ref_body (identity-oriented) expressed in est_body
   # (z-90-rotated) coords → R = R_z(-π/2).
   extr = tmp_path / "extrinsic.json"
-  extr.write_text(
-    _json.dumps({"R": R_z90.T.flatten().tolist(), "t": [0, 0, 0]})
-  )
+  extr.write_text(json.dumps({"R": R_z90.T.flatten().tolist(), "t": [0, 0, 0]}))
   rc = main(
     [
       "score",
@@ -432,13 +431,11 @@ def test_nees_overconfident_reports_scale_gap(
 
 
 def test_nees_json(tmp_path: Path, capsys: pytest.CaptureFixture):
-  import json as _json
-
   est, ref = _write_calibration_case(tmp_path, scale=3.0)
   rc = main(["nees", str(est), str(ref), "--json"])
   out = capsys.readouterr().out
   assert rc == 0
-  v = _json.loads(out)
+  v = json.loads(out)
   assert v["dof"] == 3
   assert v["n"] == 200
   assert v["k"] == pytest.approx(v["median_nees"] / 2.3659738, rel=1e-6)
@@ -516,13 +513,11 @@ def test_pair_detects_overconfidence_without_reference(
 
 
 def test_pair_json(tmp_path: Path, capsys: pytest.CaptureFixture):
-  import json as _json
-
   a, b = _write_pair_case(tmp_path, scale_a=5.0)
   rc = main(["pair", str(a), str(b), "--json"])
   out = capsys.readouterr().out
   assert rc == 0
-  v = _json.loads(out)
+  v = json.loads(out)
   assert v["n_matched"] == 200
   assert v["verdict"]["anees"]["verdict"] == "optimistic"
   assert v["k_pair_lower_bound"] > 1.0
@@ -621,3 +616,223 @@ def test_validate_without_strict_accepts_zero_covariance(tmp_path: Path):
   step.covariance[:] = 0.0
   _write(p, _gauss_header(), [step])
   assert main(["validate", str(p)]) == 0
+
+
+def _ensemble(weights: np.ndarray) -> tuple[SquareHeader, EnsembleStep]:
+  header = square_header(
+    Representation.ENSEMBLE_SE3,
+    weighted=True,
+    weight_format=WeightFormat.LINEAR,
+    weights_normalized=False,
+  )
+  particles = np.zeros((weights.size, 7))
+  particles[:, 6] = 1.0
+  return header, EnsembleStep(0.0, particles, weights)
+
+
+def _strict_error(path: Path, capsys: pytest.CaptureFixture) -> str:
+  assert main(["validate", "--strict", str(path)]) == 2
+  return capsys.readouterr().err
+
+
+def test_validate_strict_rejects_a_file_without_rows(tmp_path, capsys):
+  p = tmp_path / "empty.SQUARE"
+  _write(p, _gauss_header(), [])
+  assert "no data rows" in _strict_error(p, capsys)
+
+
+def test_validate_rejects_decreasing_timestamps(tmp_path, capsys):
+  p = tmp_path / "rev.SQUARE"
+  _write(p, _gauss_header(), [_gauss_step(t, np.zeros(3)) for t in (1.0, 0.0)])
+  assert main(["validate", str(p)]) == 2
+  assert "non-decreasing" in capsys.readouterr().err
+
+
+def test_validate_strict_rejects_non_unit_quaternion(tmp_path, capsys):
+  p = tmp_path / "quat.SQUARE"
+  step = replace(_gauss_step(0.0, np.zeros(3)), quat_xyzw=np.zeros(4))
+  _write(p, _gauss_header(), [step])
+  assert "not unit norm" in _strict_error(p, capsys)
+
+
+@pytest.mark.parametrize("bad", [np.nan, -1.0])
+def test_validate_strict_checks_ensemble_weights(tmp_path, capsys, bad):
+  p = tmp_path / "ens.SQUARE"
+  header, step = _ensemble(np.array([1.0, 2.0, bad]))
+  _write(p, header, [step])
+  assert "weights do not normalize" in _strict_error(p, capsys)
+  header, step = _ensemble(np.array([1.0, 2.0, 0.0]))
+  _write(p, header, [step])
+  assert main(["validate", "--strict", str(p)]) == 0
+
+
+# --- scored poses ---------------------------------------------------------------
+
+
+def test_n_to_align_scores_only_the_remainder(tmp_path, capsys):
+  est, ref = _write_calibration_case(tmp_path, scale=1.0)
+  argv = ["score", str(est), str(ref), "--json", "--n_to_align"]
+  assert main([*argv, "50"]) == 0
+  rep = json.loads(capsys.readouterr().out)
+  assert rep["poses"] == {
+    "matched": 200,
+    "held_out": 50,
+    "unusable": 0,
+    "scored": 150,
+  }
+  assert {s["n"] for s in rep["scores"].values()} == {150}
+  assert rep["calibration"]["n_coverage"] == 150
+  assert not any("--n_to_align" in r for r in rep["recommendations"])
+
+
+@pytest.mark.parametrize("n", ["0", "2", "200"])
+def test_n_to_align_must_leave_something_on_both_sides(tmp_path, capsys, n):
+  est, ref = _write_calibration_case(tmp_path, scale=1.0)
+  assert main(["nees", str(est), str(ref), "--n_to_align", n]) == 2
+  assert "--n_to_align must be" in capsys.readouterr().err
+
+
+def _zero_covariances(path: Path, keep: int) -> None:
+  header, steps = load_square(path)
+  for s in steps[keep:]:
+    assert isinstance(s, GaussianStep)
+    s.covariance[:] = 0.0
+  _write(path, header, steps)
+
+
+def test_unusable_covariances_are_reported_not_hidden(tmp_path, capsys):
+  est, ref = _write_calibration_case(tmp_path, scale=1.0)
+  _zero_covariances(est, keep=20)
+  assert main(["nees", str(est), str(ref), "--align", "none"]) == 0
+  assert "scored 20 of 200 poses" in capsys.readouterr().out
+
+  assert main(["score", str(est), str(ref), "--align", "none", "--json"]) == 0
+  rep = json.loads(capsys.readouterr().out)
+  assert rep["poses"]["unusable"] == 180
+  assert {s["n"] for s in rep["scores"].values()} == {20}
+  assert any("180 of 200" in r for r in rep["recommendations"])
+
+
+def test_all_covariances_unusable_is_an_error(tmp_path, capsys):
+  est, ref = _write_calibration_case(tmp_path, scale=1.0)
+  _zero_covariances(est, keep=0)
+  assert main(["nees", str(est), str(ref)]) == 2
+  assert "usable belief" in capsys.readouterr().err
+
+
+# --- report output --------------------------------------------------------------
+
+
+def test_json_stdout_is_one_document_with_every_optional_section(
+  tmp_path, capsys
+):
+  est, ref = _write_calibration_case(tmp_path, scale=3.0)
+  flags = ["--calibration", "--rpe-window", "0.1,1", "--student-t", "3,30"]
+  assert main(["score", str(est), str(ref), "--json", *flags]) == 0
+  rep = json.loads(capsys.readouterr().out)
+  assert [r["window_s"] for r in rep["relative_crps"]] == [0.1, 1.0]
+  assert [r["nu"] for r in rep["student_t"]["sweep"]] == [3.0, 30.0]
+
+
+def test_calibrated_filter_is_not_labelled_under_confident(tmp_path, capsys):
+  est, ref = _write_calibration_case(tmp_path, scale=1.0)
+  assert main(["score", str(est), str(ref), "--align", "none"]) == 0
+  out = capsys.readouterr().out
+  assert "(calibrated: 0.92, 0.39)" in out
+  assert "under-confident" not in out
+
+
+# --- input errors ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+  "content", [None, "not json", '{"R": [1, 2], "t": [0, 0, 0]}', '{"t": []}']
+)
+def test_bad_body_frame_transform_is_an_error_not_a_traceback(
+  tmp_path, capsys, content
+):
+  a, b = _write_pair_case(tmp_path, scale_a=1.0, n=20)
+  header, steps = load_square(b)
+  _write(b, replace(header, body_frame="lidar"), steps)
+  tf = tmp_path / "tf.json"
+  if content is not None:
+    tf.write_text(content)
+  assert main(["pair", str(a), str(b), "--body-frame-transform", str(tf)]) == 2
+  assert "error:" in capsys.readouterr().err
+
+
+def test_cov_sidecar_with_a_square_estimate_is_rejected(tmp_path, capsys):
+  est, ref = _write_calibration_case(tmp_path, scale=1.0)
+  assert main(["nees", str(est), str(ref), "--cov", str(tmp_path / "x")]) == 2
+  assert "sidecar only applies" in capsys.readouterr().err
+
+
+def test_bad_sidecar_convention_is_an_error_not_a_traceback(tmp_path, capsys):
+  est, cov = tmp_path / "e.tum", tmp_path / "e.cov"
+  est.write_text("0.0 0 0 0 0 0 0 1\n")
+  cov.write_text("#%TANGENT_CONVENTION right\n")
+  argv = ["nees", str(est), str(est), "--cov", str(cov)]
+  assert main([*argv, "--est-body-frame", "x", "--ref-body-frame", "x"]) == 2
+  assert "invalid TANGENT_CONVENTION" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("content", ["0.0\n", "0.0 -1.0\n", "# empty\n"])
+def test_bad_ess_file_is_an_error_not_a_traceback(tmp_path, capsys, content):
+  est, ref = _write_calibration_case(tmp_path, scale=1.0)
+  c = tmp_path / "c.txt"
+  c.write_text(content)
+  assert main(["score", str(est), str(ref), "--ess-inflate", str(c)]) == 2
+  assert "error:" in capsys.readouterr().err
+
+
+# --- ensembles ------------------------------------------------------------------
+
+
+def _write_ensemble_case(tmp_path: Path, weight_on_truth: bool) -> list[str]:
+  """Half of each cloud sits on the track, half 5 m above it."""
+  rng = np.random.default_rng(6)
+  header, _ = _ensemble(np.ones(1))
+  steps, ref = [], []
+  for k in range(40):
+    p = np.array([0.5 * k, np.sin(0.3 * k), 0.0])
+    particles = np.zeros((60, 7))
+    particles[:, :3] = p + rng.normal(scale=0.1, size=(60, 3))
+    particles[30:, 2] += 5.0
+    particles[:, 6] = 1.0
+    on_truth = np.arange(60) < 30
+    weights = np.where(on_truth == weight_on_truth, 2.0, 0.0)
+    steps.append(EnsembleStep(0.1 * k, particles, weights))
+    ref.append(_det_step(0.1 * k, p + rng.normal(scale=0.1, size=3)))
+  steps[7].weights[:] = 0.0  # no belief at all: must not poison the fit
+  _write(tmp_path / "ens.SQUARE", header, steps)
+  _write(tmp_path / "ref.SQUARE", _det_header(), ref)
+  return ["score", str(tmp_path / "ens.SQUARE"), str(tmp_path / "ref.SQUARE")]
+
+
+def test_score_uses_particle_weights_end_to_end(tmp_path, capsys):
+  def report(weight_on_truth: bool) -> dict:
+    argv = _write_ensemble_case(tmp_path, weight_on_truth)
+    assert main([*argv, "--align", "none", "--calibration", "--json"]) == 0
+    return json.loads(capsys.readouterr().out)
+
+  good, bad = report(True), report(False)
+  assert good["poses"]["unusable"] == 1
+  assert good["scores"]["energy_score"]["mean"] < 0.3
+  assert bad["scores"]["energy_score"]["mean"] > 4.0
+  assert good["calibration"]["coverage"] > 0.7
+  assert bad["calibration"]["coverage"] == 0.0
+
+
+def test_ensemble_alignment_fits_the_weighted_mean(tmp_path, capsys):
+  argv = _write_ensemble_case(tmp_path, weight_on_truth=True)
+  assert main([*argv, "--json"]) == 0
+  rep = json.loads(capsys.readouterr().out)
+  assert rep["alignment"]["mode"] == "se3"
+  assert abs(rep["alignment"]["translation"][2]) < 0.3
+
+
+def test_malformed_window_list_is_a_usage_error(tmp_path, capsys):
+  est, ref = _write_calibration_case(tmp_path, scale=1.0)
+  with pytest.raises(SystemExit):
+    main(["score", str(est), str(ref), "--rpe-window", "0.1,x"])
+  assert "--rpe-window" in capsys.readouterr().err

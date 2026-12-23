@@ -41,8 +41,8 @@ The only dependencies are NumPy and SciPy (Python 3.10+).
 
 ```
 $ smfeval nees estimate.SQUARE reference.tum --ref-body-frame lidar
-median NEES 1.04e3   (calibrated: 2.37)
-covariance scale gap k = 441, ~21x too tight per axis
+median NEES 985   (calibrated: 2.37)
+covariance scale gap k = 416, ~20.4x too tight per axis
 90% coverage: 0.000  (calibrated: 0.900)
 ```
 
@@ -59,7 +59,7 @@ above shows a different Spires scene, `keble-college-02`.
 Under a calibrated belief the per-pose translation NEES has a known reference
 median of 2.37 (NEES is the error measured in standard deviations, squared).
 The scale gap **k = median NEES / 2.37** is the factor by which the published
-covariance is too tight, so each axis is off by about a factor 21.
+covariance is too tight, so each axis is off by about a factor 20.
 Here the filter's 90% credible ellipsoid never contains the reference. `smfeval
 score` goes further. It localizes the regime that is wrong (bulk vs tail) and
 emits [structured diagnoses with recommendations](#the-full-report).
@@ -68,21 +68,26 @@ emits [structured diagnoses with recommendations](#the-full-report).
 
 ```
 $ smfeval pair a.SQUARE b.SQUARE
-matched 3101 pose pairs, scored 3101  (join 1.00, median gap 0.0 ms)
-propriety caveat: pairwise scores are strictly proper only under a
-honest reference sigma and independent errors; both violations push
-conservative, so NEES_pair lower-bounds miscalibration.
+matched 310 pose pairs, scored 310  (join 1.00, median gap 0.0 ms)
+propriety caveat: an elevated NEES_pair means at least one of the two
+filters is overconfident, not which one. With independent errors k
+lower-bounds the scale gap of the worse filter; shared error lowers it.
 
-pairwise median NEES 56.1   (calibrated: 2.37)
-pairwise scale gap k >= 23.7, >=4.87x too tight per axis  (lower bound)
-verdict: optimistic  (ANEES 71.7 vs chi2 interval [2.91, 3.09])
+pairwise median NEES 8.8   (calibrated: 2.37)
+pairwise scale gap k >= 3.72, >=1.93x too tight per axis  (lower bound)
+verdict: optimistic  (ANEES 10.2 vs chi2 interval [1.98, 4.22])
 ```
 
-An elevated pairwise NEES certifies overconfidence with no reference consulted.
-Filter A is aligned to filter B directly and the difference is scored under the
-summed covariances. Common-mode error and an understated reference covariance
-both push the statistic *down*, so the verdict is a lower bound on the
-miscalibration.
+*FAST-LIO2 against Point-LIO, reproduced from
+`tests/fixtures/regression/pair_smoke`.*
+
+An elevated pairwise NEES certifies, with no reference consulted, that at least
+one of the two filters is overconfident. Filter A is aligned to filter B
+directly and the difference is scored under the summed covariances. With
+independent errors `k` averages the two filters' own scale gaps, so it is a
+lower bound on the *worse* one. It does not say which filter that is: an
+overconfident B raises it just as an overconfident A does. Error the two
+filters share cancels in the difference and only lowers it.
 
 ---
 
@@ -121,7 +126,7 @@ Synchronization
   Pairs matched:          309 / 310
   Dropped:                1
   Timestamp gap (ms):     median 0.04, p95 7.57, p99 8.55
-  Sync risk (v·Δt / σ):   median 0.0099, p95 1.6363, p99 1.7755
+  Sync risk (v·Δt / σ):   median 0.0099, p95 1.6356, p99 1.7752
                           [warning] 91 pairs (29.4%) exceed risk 0.3
 
 Alignment
@@ -134,21 +139,21 @@ Alignment
 Scores
   Translation CRPS:           mean 0.004 m   [95% CI 0.003, 0.006]   (n=309)
                               median 0.003, std 0.003, min 0.001, max 0.014
-                              block length (Politis–White): 24.4
+                              block length (Politis–White): 24.5
   Energy score:               mean 0.009 m   [95% CI 0.006, 0.011]   (n=309)
                               median 0.006, std 0.006, min 0.002, max 0.028
                               block length (Politis–White): 24.6
-  Log score (translation):    mean -8.017   [95% CI -10.644, -5.103]   (n=309)
-                              median -10.892, std 7.064, min -13.701, max 19.477
-                              block length (Politis–White): 24.3
-  Interval score:             mean 0.057   [95% CI 0.021, 0.095]   (n=309)
-                              median 0.010, std 0.092, min 0.008, max 0.402
+  Log score (translation):    mean -8.136   [95% CI -10.730, -5.252]   (n=309)
+                              median -10.978, std 6.843, min -13.696, max 18.353
+                              block length (Politis–White): 24.4
+  Interval score:             mean 0.057   [95% CI 0.021, 0.096]   (n=309)
+                              median 0.011, std 0.093, min 0.008, max 0.397
                               block length (Politis–White): 24.3
 
 Calibration
-  90% Mahalanobis coverage:  55.0%     (nominal 90.0%)
-  Coverage test (binomial): p = 0.000  (n=309)  [warning] possible miscalibration
-  Translation z-score:    mean 1.63, std 1.02
+  90% Mahalanobis coverage:  57.3%     (nominal 90.0%)
+  Coverage test (binomial): p = 0.002  (n=309, effective 15)  [warning] possible miscalibration
+  Translation z-score:    mean 1.61, std 1.00   (calibrated: 0.92, 0.39)
 
 Diagnoses (attribution → action)
   [warning] sync_risk
@@ -169,7 +174,7 @@ Recommendations
 - translation proper scoring rules (CRPS, energy score, Gaussian log score with
   its exact calibration/sharpness split, interval score), each with a
   stationary-bootstrap confidence interval;
-- ellipsoidal coverage with its exact binomial test, and windowed relative-pose calibration
+- ellipsoidal coverage with a binomial test on the effective sample size, and windowed relative-pose calibration
   (`--rpe-window`);
 - track-frame bias/variance attribution;
 - structured failure-mode diagnoses with recommended actions.
@@ -193,7 +198,7 @@ conventions.
 | Verb | What it does |
 |---|---|
 | `smfeval nees est ref` | three-line calibration verdict (median NEES, scale gap k, coverage) |
-| `smfeval pair a b` | no-reference pairwise verdict (lower bound on miscalibration) |
+| `smfeval pair a b` | no-reference pairwise verdict (lower bound on the worse filter's gap) |
 | `smfeval score est ref` | full scoring report (`--json`/`--json-out` for machines) |
 | `smfeval validate file` | header/row sanity checks (`--strict` is the exporter gate) |
 
@@ -202,6 +207,8 @@ conventions.
 ```sh
 uv sync && uv run pytest
 ```
+
+Dependency versions are pinned in `uv.lock`, which CI installs with `--locked`.
 
 That is enough to run the tests. The repo also ships a Nix dev shell
 (`nix develop`, or `direnv allow` for the `.envrc`) which additionally pins the

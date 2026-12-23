@@ -11,6 +11,10 @@ body-frame transform is needed against the Spires reference):
 smfeval nees traj.SQUARE ref-tum.txt --ref-body-frame lidar
 ```
 
+> **Needs a rerun.** This output predates the fix that rotates the position
+> covariance into the body frame (`native_to_right_perturbation`). On the
+> regression excerpt of this run the fix moves k by -21% (5.86e9 to 4.65e9).
+
 Output (verbatim):
 
 ```

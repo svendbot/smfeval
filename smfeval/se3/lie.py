@@ -211,6 +211,50 @@ def pose_residual(
   return se3_log(relative(T1, T2), order)
 
 
+def position_covariance(
+  translation: np.ndarray,
+  quat_xyzw: np.ndarray,
+  cov: np.ndarray,
+  order: TangentOrder = TangentOrder.TRANS_ROT,
+  convention: TangentConvention = TangentConvention.RIGHT,
+) -> np.ndarray:
+  r"""World-frame (3, 3) covariance of the position under a tangent belief.
+
+  The translation block of a tangent covariance is not the covariance of the
+  position. To first order the position perturbation is
+
+  - ``right_perturbation``: :math:`\delta p = R\rho` (the block is in the body
+    frame and has to be rotated out);
+  - ``left_perturbation``: :math:`\delta p = \rho - [p]_\times\omega` (the
+    rotation error acts through the lever arm to the world origin).
+
+  Anything that compares a world-frame position difference with a sigma
+  (CRPS, energy score, relative-pose windows, sync risk) needs this; the
+  tangent residual of :func:`pose_residual` pairs with the raw block instead.
+  Leading batch dimensions broadcast.
+  """
+  J = np.zeros((*cov.shape[:-2], 3, 6))
+  if convention is TangentConvention.LEFT:
+    J[..., trans_slice(order)] = np.eye(3)
+    # rows p x e_i, i.e. -[p]_x, over any batch of positions
+    J[..., rot_slice(order)] = np.cross(translation[..., None, :], np.eye(3))
+  else:
+    J[..., trans_slice(order)] = Rotation.from_quat(quat_xyzw).as_matrix()
+  return J @ cov @ np.swapaxes(J, -1, -2)
+
+
+def is_positive_definite(mats: np.ndarray) -> np.ndarray:
+  """Elementwise positive-definiteness over a (..., d, d) stack.
+
+  Non-finite matrices are False. A positive determinant is not enough: two
+  negative eigenvalues also give one, and then the NEES comes out negative.
+  """
+  mats = np.asarray(mats, dtype=float)
+  finite = np.isfinite(mats).all(axis=(-2, -1))
+  safe = np.where(finite[..., None, None], mats, 0.0)
+  return finite & (np.linalg.eigvalsh(safe) > 0.0).all(axis=-1)
+
+
 def _split(
   xi: np.ndarray, order: TangentOrder
 ) -> tuple[np.ndarray, np.ndarray]:

@@ -29,9 +29,10 @@ is the *relative pose error* (RPE) over a short window :math:`\Delta t`:
                                     \Delta\mu_\mathrm{ref}\bigr)}
 
 (per-axis mean, mirroring :func:`translation_crps`). The increment is
-formed on the **SE(3)-aligned** estimate, so the position covariance has
-already been rotated into the reference frame by the alignment stage; RPE is
-otherwise frame-invariant so no further alignment is needed.
+formed on the **SE(3)-aligned** estimate and is a world-frame difference, so
+:math:`\Sigma_\mathrm{pos}` is the world-frame position covariance
+(:func:`smfeval.se3.lie.position_covariance`), not the raw translation block
+of the tangent covariance.
 
 :math:`\Sigma_\mathrm{rel} = \Sigma_i + \Sigma_j` is the
 independent-errors *upper* bound — consecutive EKF posteriors are
@@ -47,7 +48,7 @@ putting CRPS back in the *nonlinear* regime where it is sensitive to
 :math:`\sigma` calibration. Reporting several windows (e.g. 0.1, 1, 10 s)
 exposes the local-precision / drift profile as a function of horizon.
 
-See ``plans/0.5-relative-crps.md``.
+See ``plans/0.4-relative-crps.md``.
 """
 
 from collections.abc import Sequence
@@ -56,7 +57,7 @@ from typing import cast
 
 import numpy as np
 
-from smfeval.format import TangentOrder
+from smfeval.format import TangentConvention, TangentOrder
 from smfeval.scoring.crps import _gaussian_crps
 from smfeval.scoring.logscore import (
   AneesResult,
@@ -64,7 +65,7 @@ from smfeval.scoring.logscore import (
   batched_score_components,
 )
 from smfeval.scoring.summary import ScoreSummary, summarize
-from smfeval.se3.lie import trans_slice
+from smfeval.se3.lie import position_covariance
 from smfeval.steps import GaussianStep, Step
 from smfeval.sync.match import nearest_indices
 
@@ -93,9 +94,10 @@ def _gaussian_series(
   steps: Sequence[Step],
   ref_translations: np.ndarray,
   tangent_order: TangentOrder,
+  tangent_convention: TangentConvention,
   caller: str,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-  """Stage the (ts, mu, cov_tt, ref) arrays every windowed metric starts from."""
+  """Stage the (ts, mu, world-frame cov, ref) arrays the windowed metrics use."""
   if not all(isinstance(s, GaussianStep) for s in steps):
     raise TypeError(
       f"{caller} requires GaussianStep inputs "
@@ -104,10 +106,15 @@ def _gaussian_series(
   steps = cast("Sequence[GaussianStep]", steps)
   ts = np.array([s.timestamp for s in steps], dtype=float)
   mu = np.array([s.translation for s in steps], dtype=float)
-  sl = trans_slice(tangent_order)
-  cov_tt = np.array([s.covariance[sl, sl] for s in steps], dtype=float)
+  cov_p = position_covariance(
+    mu,
+    np.array([s.quat_xyzw for s in steps], dtype=float),
+    np.array([s.covariance for s in steps], dtype=float),
+    tangent_order,
+    tangent_convention,
+  )
   ref = np.asarray(ref_translations, dtype=float)
-  return ts, mu, cov_tt, ref
+  return ts, mu, cov_p, ref
 
 
 def _window_pairs(
@@ -161,6 +168,7 @@ def relative_calibration(
   windows_s: list[float],
   tangent_order: TangentOrder = TangentOrder.TRANS_ROT,
   tolerance_s: float | None = None,
+  tangent_convention: TangentConvention = TangentConvention.RIGHT,
   alpha: float = 0.05,
 ) -> list[RelativeCalibrationResult]:
   r"""Windowed translation calibration term (dof-3 NEES + ANEES χ² verdict).
@@ -171,8 +179,12 @@ def relative_calibration(
   no valid pairs). See :class:`RelativeCalibrationResult` for the one-sided
   caveat from the iid :math:`\Sigma_\mathrm{rel}` bound.
   """
-  ts, mu, cov_tt, ref = _gaussian_series(
-    steps, ref_translations, tangent_order, "relative_calibration"
+  ts, mu, cov_p, ref = _gaussian_series(
+    steps,
+    ref_translations,
+    tangent_order,
+    tangent_convention,
+    "relative_calibration",
   )
   tol = _default_tolerance(ts, tolerance_s)
 
@@ -182,7 +194,7 @@ def relative_calibration(
     if i.size == 0:
       continue
     r = (ref[j] - ref[i]) - (mu[j] - mu[i])  # relative residual (M, 3)
-    cov_rel = cov_tt[i] + cov_tt[j]  # iid upper bound, (M, 3, 3)
+    cov_rel = cov_p[i] + cov_p[j]  # iid upper bound, (M, 3, 3)
     nees, calib, sharp = batched_score_components(r, cov_rel)
     sig = np.sqrt(cov_rel[:, [0, 1, 2], [0, 1, 2]].sum(axis=1))
     finite = np.isfinite(calib)
@@ -209,6 +221,7 @@ def relative_translation_crps(
   windows_s: list[float],
   tangent_order: TangentOrder = TangentOrder.TRANS_ROT,
   tolerance_s: float | None = None,
+  tangent_convention: TangentConvention = TangentConvention.RIGHT,
   rng: np.random.Generator | None = None,
 ) -> list[RelativeCrpsResult]:
   r"""Short-window relative translation CRPS at each window in ``windows_s``.
@@ -220,6 +233,7 @@ def relative_translation_crps(
       with ``steps``.
     windows_s: Relative-pose windows :math:`\Delta t` in seconds.
     tangent_order: Tangent block order of the step covariances.
+    tangent_convention: Perturbation convention of the step covariances.
     rng: Generator for the bootstrap CI on the per-pair CRPS series.
     tolerance_s: Max allowed deviation of a realised pair gap from the
       requested window. Defaults to half the median sampling period.
@@ -228,10 +242,14 @@ def relative_translation_crps(
     One :class:`RelativeCrpsResult` per window (skipping windows with no
     valid pairs).
   """
-  ts, mu, cov_tt, ref = _gaussian_series(
-    steps, ref_translations, tangent_order, "relative_translation_crps"
+  ts, mu, cov_p, ref = _gaussian_series(
+    steps,
+    ref_translations,
+    tangent_order,
+    tangent_convention,
+    "relative_translation_crps",
   )
-  var = np.diagonal(cov_tt, axis1=1, axis2=2)  # per-axis variances (n, 3)
+  var = np.diagonal(cov_p, axis1=1, axis2=2)  # per-axis variances (n, 3)
   tol = _default_tolerance(ts, tolerance_s)
 
   results: list[RelativeCrpsResult] = []

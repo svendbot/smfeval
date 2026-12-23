@@ -21,13 +21,10 @@ imputations*. JASA 90(430), 567–576.
 """
 
 from dataclasses import dataclass
-from typing import cast
 
 import numpy as np
-from scipy.special import logsumexp
 
-from smfeval.format import WeightFormat
-from smfeval.steps import EnsembleStep, log_normalized_weights
+from smfeval.steps import EnsembleStep
 
 
 @dataclass
@@ -36,19 +33,6 @@ class EnsembleDiagnostic:
   n_eff: np.ndarray  # per-timestep effective sample size
   n_unique: np.ndarray  # per-timestep unique-particle count
   degeneracy_fraction: float  # fraction of timesteps with N_eff < N/10
-
-
-def _n_eff_from_log_weights(log_w: np.ndarray) -> float:
-  r"""Effective sample size from log weights (Kong, Liu & Wong, 1994).
-
-  :math:`N_\mathrm{eff} = (\sum w)^2 / \sum w^2`, computed in the log domain so
-  it is correct whether or not the weights are normalized.
-  """
-  if log_w.size == 0:
-    return 0.0
-  num = cast(float, logsumexp(log_w))
-  den = cast(float, logsumexp(2.0 * log_w))
-  return float(np.exp(2.0 * num - den))
 
 
 def _unique_count(particles: np.ndarray, tol: float) -> int:
@@ -60,22 +44,14 @@ def _unique_count(particles: np.ndarray, tol: float) -> int:
 
 
 def ensemble_diagnostics(
-  steps: list[EnsembleStep],
-  weight_format: WeightFormat,
-  normalized: bool,
-  tol: float = 1e-6,
+  steps: list[EnsembleStep], tol: float = 1e-6
 ) -> EnsembleDiagnostic:
   n_eff = np.zeros(len(steps))
   n_unique = np.zeros(len(steps), dtype=int)
   n_max = 0
   for k, step in enumerate(steps):
-    n = step.particles.shape[0]
-    n_max = max(n_max, n)
-    if step.weights is None:
-      n_eff[k] = float(n)
-    else:
-      log_w = log_normalized_weights(step.weights, weight_format, normalized)
-      n_eff[k] = _n_eff_from_log_weights(log_w)
+    n_max = max(n_max, step.particles.shape[0])
+    n_eff[k] = step.n_eff
     n_unique[k] = _unique_count(step.particles, tol)
   if n_max == 0:
     deg = 0.0

@@ -1,5 +1,11 @@
 {
   "schema_version": "3.0",
+  "poses": {
+    "matched": 309,
+    "held_out": 0,
+    "unusable": 0,
+    "scored": 309
+  },
   "sync": {
     "mode": "nearest",
     "n_matched": 309,
@@ -14,9 +20,9 @@
     "risk_n": 309,
     "risk_excess_count": 101,
     "risk_quantiles": {
-      "median": 0.0558839414543,
-      "p95": 7.79912595217,
-      "p99": 8.43785199628
+      "median": 0.0558829310385,
+      "p95": 7.79689481878,
+      "p99": 8.43452376596
     }
   },
   "alignment": {
@@ -56,63 +62,66 @@
   "scores": {
     "translation_crps": {
       "n": 309,
-      "mean": 0.00646577502966,
-      "median": 0.00582846457679,
-      "std": 0.00396576691439,
-      "min": 0.000305071056298,
-      "max": 0.0199176550551,
-      "ci_low": 0.00473673411012,
-      "ci_high": 0.00844169003725,
+      "mean": 0.00646647622452,
+      "median": 0.00582995705457,
+      "std": 0.00396573001604,
+      "min": 0.000307942495897,
+      "max": 0.019916757321,
+      "ci_low": 0.00473688377591,
+      "ci_high": 0.00844260663165,
       "ci_level": 0.95,
-      "block_length": 24.6739230783
+      "block_length": 24.6745722759
     },
     "energy_score": {
       "n": 309,
-      "mean": 0.0125304620253,
-      "median": 0.0117866109035,
-      "std": 0.00714025237478,
-      "min": 0.000626222049559,
-      "max": 0.0381090277988,
-      "ci_low": 0.00921263656717,
-      "ci_high": 0.0160422491698,
+      "mean": 0.0125288733742,
+      "median": 0.0118036520701,
+      "std": 0.00713707618147,
+      "min": 0.000611182586869,
+      "max": 0.0380636035248,
+      "ci_low": 0.00921291576488,
+      "ci_high": 0.0160394455656,
       "ci_level": 0.95,
-      "block_length": 24.7503962582
+      "block_length": 24.7520784097
     },
     "log_score_translation": {
       "n": 309,
-      "mean": 184.468736249,
-      "median": 102.583074169,
-      "std": 288.354313091,
-      "min": -18.1166968451,
-      "max": 1569.99164724,
-      "ci_low": 78.9195373513,
-      "ci_high": 317.492029694,
+      "mean": 167.187699657,
+      "median": 105.418582771,
+      "std": 229.255720885,
+      "min": -18.0952095236,
+      "max": 1255.91846896,
+      "ci_low": 78.7069086148,
+      "ci_high": 274.131490229,
       "ci_level": 0.95,
-      "block_length": 23.4686002426
+      "block_length": 24.1847506265
     },
     "interval_score": {
       "n": 309,
-      "mean": 0.224167018643,
-      "median": 0.211483868132,
-      "std": 0.143301026959,
-      "min": 0.00133876717801,
-      "max": 0.724361914866,
-      "ci_low": 0.157957176312,
-      "ci_high": 0.291524583907,
+      "mean": 0.224226397,
+      "median": 0.211013223523,
+      "std": 0.143168848553,
+      "min": 0.00139490305711,
+      "max": 0.724800335299,
+      "ci_low": 0.158549614034,
+      "ci_high": 0.291521258013,
       "ci_level": 0.95,
-      "block_length": 24.7916714954
+      "block_length": 24.7874427371
     }
   },
   "calibration": {
     "coverage": 0.00647249190939,
     "nominal_coverage": 0.9,
     "n_coverage": 309,
-    "coverage_p": 3.857248e-303,
-    "z_translation_mean": 9.86582670865,
-    "z_translation_std": 6.18364607316
+    "n_eff": 14.4998992338,
+    "coverage_p": 1e-14,
+    "z_translation_mean": 9.69149423204,
+    "z_translation_std": 5.48628250931
   },
   "calibration_split": null,
   "bias_variance": null,
+  "relative_crps": null,
+  "student_t": null,
   "recommendations": [
     "32.7% of pairs have sync risk > 0.3; consider cross-checking with --sync=interpolate_ref to confirm calibration findings.",
     "6 DoF removed over 32 m of trajectory; post-alignment residuals are biased low. Consider --n_to_align to fit on a prefix and score on the remainder.",

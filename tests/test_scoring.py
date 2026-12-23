@@ -18,6 +18,7 @@ from smfeval.se3.lie import se3_exp
 from smfeval.se3.quat import rot_to_quat_xyzw
 from smfeval.steps import EnsembleStep, GaussianStep
 from smfeval.sync.risk import _trans_sigma
+from tests._factories import draw_from_belief
 from tests._factories import gauss_step as _gauss
 
 RNG = np.random.default_rng(11)
@@ -82,7 +83,7 @@ def test_ensemble_diagnostics_uniform_weights():
     EnsembleStep(timestamp=t, particles=particles, weights=weights)
     for t in (0.0, 1.0)
   ]
-  diag = ensemble_diagnostics(steps, WeightFormat.LINEAR, normalized=True)
+  diag = ensemble_diagnostics(steps)
   assert np.allclose(diag.n_eff, n, atol=1e-6)
   assert diag.degeneracy_fraction == 0.0
 
@@ -94,8 +95,8 @@ def test_ensemble_diagnostics_log_weights_collapse():
   particles[:, 6] = 1.0
   log_w = np.full(n, -100.0)
   log_w[0] = 0.0  # one dominant
-  steps = [EnsembleStep(timestamp=0.0, particles=particles, weights=log_w)]
-  diag = ensemble_diagnostics(steps, WeightFormat.LOG, normalized=False)
+  steps = [EnsembleStep(0.0, particles, log_w, WeightFormat.LOG)]
+  diag = ensemble_diagnostics(steps)
   assert diag.n_eff[0] < 1.5
 
 
@@ -105,25 +106,8 @@ def test_ensemble_unique_count():
   particles[5:, :3] = 1.0  # cluster at (1,1,1)
   particles[:, 6] = 1.0
   step = EnsembleStep(timestamp=0.0, particles=particles, weights=np.ones(10))
-  diag = ensemble_diagnostics(
-    [step], WeightFormat.LINEAR, normalized=True, tol=1e-3
-  )
+  diag = ensemble_diagnostics([step], tol=1e-3)
   assert diag.n_unique[0] == 2
-
-
-def _draw_calibrated_pair(mu_t, mu_q, cov, rng):
-  """Sample (ref_t, ref_q) from the predictive defined by (mu_t, mu_q, cov)
-  under right-perturbation: T_obs = T_mean · Exp(ξ), ξ ~ N(0, Σ).
-  """
-  L = np.linalg.cholesky(cov)
-  xi = L @ rng.standard_normal(6)
-  from smfeval.se3.lie import pose_matrix
-
-  T_mean = pose_matrix(mu_t, mu_q)
-  T_obs = T_mean @ se3_exp(xi, order=TangentOrder.TRANS_ROT)
-  ref_t = T_obs[:3, 3]
-  ref_q = rot_to_quat_xyzw(T_obs[:3, :3])
-  return ref_t, ref_q
 
 
 def test_calibration_matches_nominal_when_data_is_drawn_from_predictive():
@@ -144,7 +128,9 @@ def test_calibration_matches_nominal_when_data_is_drawn_from_predictive():
     # Predictive mean — random pose, doesn't matter where.
     mu_t = rng.normal(size=3) * 5.0
     mu_q = rot_to_quat_xyzw(np.linalg.qr(rng.normal(size=(3, 3)))[0])
-    ref_t, ref_q = _draw_calibrated_pair(mu_t, mu_q, cov, rng)
+    ref_t, ref_q = draw_from_belief(
+      mu_t, mu_q, cov, TangentConvention.RIGHT, rng
+    )
     ref_ts.append(ref_t)
     ref_qs.append(ref_q)
     steps.append(GaussianStep(0.0, mu_t, mu_q, cov.copy()))
@@ -197,7 +183,9 @@ def test_calibration_coverage_is_anisotropic_via_mahalanobis():
   for _ in range(n):
     mu_t = rng.normal(size=3) * 5.0
     mu_q = rot_to_quat_xyzw(np.linalg.qr(rng.normal(size=(3, 3)))[0])
-    ref_t, ref_q = _draw_calibrated_pair(mu_t, mu_q, cov, rng)
+    ref_t, ref_q = draw_from_belief(
+      mu_t, mu_q, cov, TangentConvention.RIGHT, rng
+    )
     ref_ts.append(ref_t)
     ref_qs.append(ref_q)
     steps.append(GaussianStep(0.0, mu_t, mu_q, cov.copy()))
@@ -230,7 +218,9 @@ def test_calibration_collapses_when_predictive_is_overconfident():
   for _ in range(n):
     mu_t = rng.normal(size=3) * 2.0
     mu_q = rot_to_quat_xyzw(np.linalg.qr(rng.normal(size=(3, 3)))[0])
-    ref_t, ref_q = _draw_calibrated_pair(mu_t, mu_q, truth_cov, rng)
+    ref_t, ref_q = draw_from_belief(
+      mu_t, mu_q, truth_cov, TangentConvention.RIGHT, rng
+    )
     ref_ts.append(ref_t)
     ref_qs.append(ref_q)
     steps.append(GaussianStep(0.0, mu_t, mu_q, reported_cov.copy()))
@@ -268,23 +258,6 @@ def test_calibration_runs_end_to_end():
   assert np.isfinite(res.coverage_p)
 
 
-def _draw_perturbed_pair(
-  mu_t: np.ndarray,
-  mu_q: np.ndarray,
-  cov: np.ndarray,
-  convention: TangentConvention,
-  rng: np.random.Generator,
-) -> tuple[np.ndarray, np.ndarray]:
-  """Draw an observation from the belief in the given perturbation convention."""
-  from smfeval.se3.lie import pose_matrix
-
-  xi = np.linalg.cholesky(cov) @ rng.standard_normal(6)
-  T_mean = pose_matrix(mu_t, mu_q)
-  E = se3_exp(xi, order=TangentOrder.TRANS_ROT)
-  T_obs = E @ T_mean if convention is TangentConvention.LEFT else T_mean @ E
-  return T_obs[:3, 3], rot_to_quat_xyzw(T_obs[:3, :3])
-
-
 @pytest.mark.parametrize(
   "convention", [TangentConvention.RIGHT, TangentConvention.LEFT]
 )
@@ -306,7 +279,7 @@ def test_nees_is_calibrated_in_both_perturbation_conventions(convention):
 
   steps, ref_ts, ref_qs = [], [], []
   for _ in range(n):
-    ref_t, ref_q = _draw_perturbed_pair(mu_t, mu_q, cov, convention, rng)
+    ref_t, ref_q = draw_from_belief(mu_t, mu_q, cov, convention, rng)
     ref_ts.append(ref_t)
     ref_qs.append(ref_q)
     steps.append(GaussianStep(0.0, mu_t, mu_q, cov.copy()))
@@ -356,12 +329,12 @@ def test_ensemble_sigma_reads_positive_log_weights_as_log():
   particles[:, 6] = 1.0
   log_w = 12.0 - 5.0 * np.linalg.norm(particles[:, :3], axis=1)
   assert (log_w > 0).all(), "the point of the test is all-positive log weights"
-  step = EnsembleStep(0.0, particles, log_w)
 
-  as_log = _trans_sigma(step, TangentOrder.TRANS_ROT, WeightFormat.LOG, False)
-  as_linear = _trans_sigma(
-    step, TangentOrder.TRANS_ROT, WeightFormat.LINEAR, False
-  )
+  def sigma(fmt: WeightFormat) -> float:
+    step = EnsembleStep(0.0, particles, log_w, fmt)
+    return _trans_sigma(step, TangentOrder.TRANS_ROT, TangentConvention.RIGHT)
+
+  as_log, as_linear = sigma(WeightFormat.LOG), sigma(WeightFormat.LINEAR)
   unweighted = float(np.sqrt(particles[:, :3].var(axis=0).mean()))
 
   assert as_log < 0.8 * as_linear

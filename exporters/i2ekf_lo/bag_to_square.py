@@ -13,11 +13,16 @@ Caveat: I2EKF-LO has no IMU propagation step. The covariance evolution is
 driven by scan-to-map residuals + process noise only, so magnitudes are
 not directly comparable to IKFoM-based filters.
 
-Usage: pose_cov_to_unc.py <bag> <out.SQUARE> [topic=/Odometry]
+The filter's position error is additive in the world frame, so the covariance
+is rotated into the body frame here to make it a right_perturbation one (see
+native_to_right_perturbation).
+
+Usage: bag_to_square.py <bag> <out.SQUARE> [topic=/Odometry]
 """
 
 import sys
 
+import numpy as np
 import rosbag
 
 _TS = "{:.9f}"
@@ -27,6 +32,27 @@ ALGORITHM = "i2ekf_lo_belief"
 ALGORITHM_VERSION = "0"
 BODY_FRAME = "lidar"
 GAUGE = "se3"
+
+
+def native_to_right_perturbation(quat_xyzw, cov):
+  """Map a (world position, right rotation) error covariance to SE(3).
+
+  The filter's state is R^3 x SO(3): its position error is additive in the
+  world frame, ``p = p_mean + dp``. SQUARE's right_perturbation means
+  ``T = T_mean * Exp(xi)``, whose translation part lives in the body frame:
+  ``rho = R^T dp`` to first order. The rotation error is the same in both.
+  """
+  x, y, z, w = np.asarray(quat_xyzw, dtype=float) / np.linalg.norm(quat_xyzw)
+  R = np.array(
+    [
+      [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ]
+  )
+  J = np.eye(6)
+  J[:3, :3] = R.T
+  return J @ np.asarray(cov, dtype=float).reshape(6, 6) @ J.T
 
 
 def main():
@@ -62,7 +88,8 @@ def main():
       diag = [cov[k * 6 + k] for k in range(6)]
       if any((not (d > 0.0)) for d in diag):  # NaN, ±inf, ≤0 all false
         continue
-      tri = [cov[i * 6 + j] for i in range(6) for j in range(i + 1)]
+      cov = native_to_right_perturbation((q.x, q.y, q.z, q.w), cov)
+      tri = [cov[i, j] for i in range(6) for j in range(i + 1)]
       cols = [
         _TS.format(ts),
         _V.format(p.x),

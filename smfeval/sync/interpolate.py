@@ -17,9 +17,11 @@ use the same hyperparameters for all segments". Defaults pick a window of
 length scale 0.1 s and unit signal variance — small enough to track local
 curvature, large enough to smooth reference noise.
 
-Query times outside the reference range are flagged in the returned ``keep`` mask
-rather than extrapolated; the cross-check use case in smfeval has no
-business extrapolating into regions where the GP is reverting to its prior.
+Query times outside the reference range, or inside a gap between consecutive
+reference samples longer than ``max_gap_s``, are flagged in the returned
+``keep`` mask rather than scored: a few length scales away from the data the
+GP has reverted to its prior, and its "interpolated" pose is just the window's
+anchor pose.
 """
 
 import numpy as np
@@ -28,6 +30,11 @@ from scipy.spatial.transform import Rotation
 
 from smfeval.format import TangentOrder
 from smfeval.se3.lie import invert, se3_exp, se3_log
+
+# Longest bracketing gap interpolated, in kernel length scales: two, plus 10%
+# for timestamp jitter. On constant-velocity motion the worst error is ~3% of
+# the distance covered in such a gap, but 8% at 2.5 and 36% at 4.
+MAX_GAP_LENGTH_SCALES = 2.2
 
 _IDENTITY_QUAT_XYZW = np.array([0.0, 0.0, 0.0, 1.0])
 
@@ -41,6 +48,7 @@ def interpolate_ref_at(
   length_scale_s: float = 0.1,
   signal_variance: float = 1.0,
   noise_variance: float = 1e-8,
+  max_gap_s: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
   """Piecewise-GP interpolation of an SE(3) trajectory at query times.
 
@@ -56,6 +64,9 @@ def interpolate_ref_at(
   signal_variance : SE-kernel signal variance.
   noise_variance : observation noise on the reference samples; small but non-zero
       for numerical stability of K_zz inversion.
+  max_gap_s : longest gap between the two reference samples bracketing a query
+      that is still interpolated. Defaults to ``MAX_GAP_LENGTH_SCALES`` length
+      scales.
 
   Returns:
   --------
@@ -65,7 +76,7 @@ def interpolate_ref_at(
       ``translation_rotation`` order. Same scalar variance on all six diagonal
       entries (kernel is shared across components, per the paper).
   keep : (Q,) bool — False where the query fell outside the reference time span
-      ``[ref_times[0], ref_times[-1]]``.
+      ``[ref_times[0], ref_times[-1]]`` or inside a gap longer than ``max_gap_s``.
   """
   query_times = np.asarray(query_times, dtype=float)
   ref_times = np.asarray(ref_times, dtype=float)
@@ -81,8 +92,16 @@ def interpolate_ref_at(
   out_t = np.zeros((n_q, 3))
   out_q = np.tile(_IDENTITY_QUAT_XYZW, (n_q, 1))
   out_cov = np.zeros((n_q, 6, 6))
-  keep = np.zeros(n_q, dtype=bool)
-  in_range = (query_times >= ref_times[0]) & (query_times <= ref_times[-1])
+  if max_gap_s is None:
+    max_gap_s = MAX_GAP_LENGTH_SCALES * length_scale_s
+  right = np.clip(np.searchsorted(ref_times, query_times), 1, n_ref - 1)
+  gap = ref_times[right] - ref_times[right - 1]
+  on_sample = np.isin(query_times, ref_times)
+  keep = (
+    (query_times >= ref_times[0])
+    & (query_times <= ref_times[-1])
+    & (on_sample | (gap <= max_gap_s))
+  )
 
   T_all = np.zeros((n_ref, 4, 4))
   T_all[:, :3, :3] = Rotation.from_quat(ref_quats).as_matrix()
@@ -94,11 +113,7 @@ def interpolate_ref_at(
   # the last window's factorization: (lo, hi), T_ref, cho_factor, alpha.
   cache = None
 
-  i = 0
-  while i < n_q:
-    if not in_range[i]:
-      i += 1
-      continue
+  for i in np.flatnonzero(keep):
     qt = query_times[i]
 
     center = int(np.searchsorted(ref_times, qt))
@@ -136,7 +151,5 @@ def interpolate_ref_at(
     out_t[i] = T_interp[:3, 3]
     out_q[i] = Rotation.from_matrix(T_interp[:3, :3]).as_quat()
     out_cov[i] = var_xi * np.eye(6)
-    keep[i] = True
-    i += 1
 
   return out_t, out_q, out_cov, keep

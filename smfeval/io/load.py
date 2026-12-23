@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 
@@ -12,12 +13,8 @@ from smfeval.format import (
   TangentOrder,
   TumHeader,
 )
-from smfeval.io.header import parse_header
-from smfeval.io.reader import (
-  _iter_deterministic,
-  _iter_gaussian,
-  iter_steps,
-)
+from smfeval.io.header import parse_enum, parse_header
+from smfeval.io.reader import iter_steps
 from smfeval.io.triangular import unpack_lower_triangular
 from smfeval.steps import DeterministicStep, GaussianStep, Step
 
@@ -59,7 +56,9 @@ def load_tum(
 ) -> tuple[TumHeader, list[DeterministicStep]]:
   header = TumHeader(pose_frame=pose_frame, body_frame=body_frame)
   with path.open(encoding="utf-8-sig") as f:
-    steps = list(_iter_deterministic(f))
+    steps = cast(
+      "list[DeterministicStep]", list(iter_steps(f, header.to_square()))
+    )
   return header, steps
 
 
@@ -106,8 +105,14 @@ def load_tum_gaussian(
     pose_frame, body_frame, tangent_convention, tangent_order, gauge, "tum+cov"
   )
   with path.open(encoding="utf-8-sig") as f:
-    steps = list(_iter_gaussian(f))
+    steps = cast("list[GaussianStep]", list(iter_steps(f, header)))
   return header, steps
+
+
+def _sidecar_enum(cls, line: str):
+  """Parse a ``#%KEY value`` sidecar line into an enum member."""
+  key, _, value = line[2:].partition(" ")
+  return parse_enum(cls, key, value.strip())
 
 
 def load_cov_sidecar(
@@ -133,10 +138,10 @@ def load_cov_sidecar(
     if not s:
       continue
     if s.startswith("#%TANGENT_CONVENTION"):
-      convention = TangentConvention(s.split(maxsplit=1)[1].strip())
+      convention = _sidecar_enum(TangentConvention, s)
       continue
     if s.startswith("#%TANGENT_ORDER"):
-      order = TangentOrder(s.split(maxsplit=1)[1].strip())
+      order = _sidecar_enum(TangentOrder, s)
       continue
     if s.startswith("#"):
       continue
@@ -265,7 +270,14 @@ def load_estimate(
   what the missing header would have. Raises FormatError on
   undeclared or unrecognized input.
   """
-  if not looks_like_tum(path):
+  bare = looks_like_tum(path)
+  ncols = sniff_tum_columns(path) if bare else 0
+  if cov is not None and ncols != 8:
+    raise FormatError(
+      "a covariance sidecar only applies to an 8-column TUM estimate; "
+      f"{path.name} " + (f"has {ncols} columns" if bare else "is a SQUARE file")
+    )
+  if not bare:
     return load_square(path)
 
   if body_frame is None:
@@ -273,7 +285,6 @@ def load_estimate(
       "estimate file is header-less (bare TUM) so its body frame is "
       "unknown; pass --est-body-frame <name>"
     )
-  ncols = sniff_tum_columns(path)
   if ncols == 29:
     hdr, gsteps = load_tum_gaussian(
       path,
@@ -285,7 +296,7 @@ def load_estimate(
     )
     steps: list[Step] = list(gsteps)
     return hdr, steps
-  if ncols == 8 and cov is not None:
+  if cov is not None:  # ncols == 8, checked above
     hdr, gsteps = load_tum_with_sidecar(
       path,
       cov,

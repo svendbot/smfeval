@@ -28,7 +28,9 @@ from scipy.special import gammaln
 from scipy.stats import chi2
 
 from smfeval.format import TangentConvention, TangentOrder
+from smfeval.scoring.summary import autocorrelation_time
 from smfeval.se3.lie import (
+  is_positive_definite,
   pose_residual,
   trans_slice,
 )
@@ -43,15 +45,6 @@ class GaussianLogScore:
 
   def to_dict(self) -> dict[str, float]:
     return asdict(self)
-
-
-def _gaussian_neg_log_density(xi: np.ndarray, cov: np.ndarray) -> float:
-  r"""Negative log density of :math:`\xi` under :math:`N(0, \Sigma)`.
-
-  :math:`\tfrac12(\xi^\top \Sigma^{-1}\xi + \log\det\Sigma + d\log 2\pi)`,
-  or ``inf`` when :math:`\Sigma` is not positive definite.
-  """
-  return _score_components(xi, cov).log_score
 
 
 def gaussian_log_score(
@@ -122,8 +115,7 @@ class DecomposedLogScore:
 def _score_components(xi: np.ndarray, cov: np.ndarray) -> ScoreComponents:
   r"""Split :math:`-\log\mathcal N(\xi;0,\Sigma)` into calibration + sharpness."""
   d = cov.shape[0]
-  sign, logdet = np.linalg.slogdet(cov)
-  if sign <= 0:
+  if not is_positive_definite(cov):
     return ScoreComponents(
       log_score=float("inf"),
       calibration=float("inf"),
@@ -131,6 +123,7 @@ def _score_components(xi: np.ndarray, cov: np.ndarray) -> ScoreComponents:
       nees=float("inf"),
       dof=d,
     )
+  logdet = float(np.linalg.slogdet(cov)[1])
   nees = float(xi @ np.linalg.solve(cov, xi))
   calibration = 0.5 * nees
   sharpness = 0.5 * (logdet + d * np.log(2.0 * np.pi))
@@ -204,15 +197,12 @@ def batched_score_components(
   n, d = residuals.shape
   nees = np.full(n, np.nan)
   sharpness = np.full(n, np.nan)
-  ok = np.isfinite(residuals).all(axis=1) & np.isfinite(covs).all(axis=(1, 2))
+  ok = np.isfinite(residuals).all(axis=1) & is_positive_definite(covs)
   if ok.any():
-    sign, logdet = np.linalg.slogdet(covs[ok])
-    pd = sign > 0
-    idx = np.flatnonzero(ok)[pd]
-    if idx.size:
-      sol = np.linalg.solve(covs[idx], residuals[idx, :, None])[:, :, 0]
-      nees[idx] = np.einsum("ij,ij->i", residuals[idx], sol)
-      sharpness[idx] = 0.5 * (logdet[pd] + d * np.log(2.0 * np.pi))
+    logdet = np.linalg.slogdet(covs[ok])[1]
+    sol = np.linalg.solve(covs[ok], residuals[ok, :, None])[:, :, 0]
+    nees[ok] = np.einsum("ij,ij->i", residuals[ok], sol)
+    sharpness[ok] = 0.5 * (logdet + d * np.log(2.0 * np.pi))
   return nees, 0.5 * nees, sharpness
 
 
@@ -233,18 +223,24 @@ def student_t_neg_log_density(
   — `do(robust likelihood)` evaluated on the published belief, no filter re-run.
   Returns ``inf`` for non-PD ``cov``.
   """
-  d = cov.shape[0]
-  scale = cov * ((nu - 2.0) / nu)
-  sign, logdet = np.linalg.slogdet(scale)
-  if sign <= 0:
+  nees, _, sharpness = batched_score_components(xi[None], cov[None])
+  if not np.isfinite(nees[0]):
     return float("inf")
-  m = float(xi @ np.linalg.solve(scale, xi))
-  return float(
-    -gammaln((nu + d) / 2.0)
-    + gammaln(nu / 2.0)
+  return float(_student_t_nll(nees, sharpness, cov.shape[0], nu)[0])
+
+
+def _student_t_nll(
+  nees: np.ndarray, sharpness: np.ndarray, d: int, nu: float
+) -> np.ndarray:
+  """The closed form above, from the Gaussian split of the same residuals."""
+  shrink = (nu - 2.0) / nu  # scale matrix S = shrink * cov
+  half_logdet = sharpness - 0.5 * d * np.log(2.0 * np.pi / shrink)
+  return (
+    gammaln(nu / 2.0)
+    - gammaln((nu + d) / 2.0)
     + 0.5 * d * np.log(nu * np.pi)
-    + 0.5 * logdet
-    + 0.5 * (nu + d) * np.log1p(m / nu)
+    + half_logdet
+    + 0.5 * (nu + d) * np.log1p(nees / (shrink * nu))
   )
 
 
@@ -255,43 +251,48 @@ def student_t_logscore_sweep(
   nus: list[float],
   tangent_order: TangentOrder = TangentOrder.TRANS_ROT,
   tangent_convention: TangentConvention = TangentConvention.RIGHT,
-) -> tuple[list[float], dict[float, list[float]]]:
+) -> tuple[np.ndarray, dict[float, np.ndarray]]:
   """Per-step Gaussian and covariance-matched Student-t negative log densities.
 
   Returns ``(gaussian_nll, {nu: student_t_nll})`` over the GaussianStep entries,
-  skipping non-Gaussian steps. The Gaussian column is the nu->inf limit.
+  skipping non-Gaussian steps; nan where the covariance is not positive
+  definite. The Gaussian column is the nu->inf limit.
   """
-  gauss: list[float] = []
-  tcols: dict[float, list[float]] = {nu: [] for nu in nus}
-  for step, ref_t, ref_q in zip(
-    steps, ref_translations, ref_quats, strict=True
-  ):
-    if not isinstance(step, GaussianStep):
-      continue
-    xi = pose_residual(
-      step.translation,
-      step.quat_xyzw,
-      ref_t,
-      ref_q,
-      tangent_order,
-      tangent_convention,
+  ti = trans_slice(tangent_order)
+  pairs = [
+    (
+      pose_residual(
+        s.translation,
+        s.quat_xyzw,
+        ref_t,
+        ref_q,
+        tangent_order,
+        tangent_convention,
+      )[ti],
+      s.covariance[ti, ti],
     )
-    t_idx = trans_slice(tangent_order)
-    xi_t = xi[t_idx]
-    cov_t = step.covariance[t_idx, t_idx]
-    gauss.append(_gaussian_neg_log_density(xi_t, cov_t))
-    for nu in nus:
-      tcols[nu].append(student_t_neg_log_density(xi_t, cov_t, nu))
-  return gauss, tcols
+    for s, ref_t, ref_q in zip(steps, ref_translations, ref_quats, strict=True)
+    if isinstance(s, GaussianStep)
+  ]
+  xi = np.array([p[0] for p in pairs]).reshape(-1, 3)
+  cov = np.array([p[1] for p in pairs]).reshape(-1, 3, 3)
+  nees, calibration, sharpness = batched_score_components(xi, cov)
+  return calibration + sharpness, {
+    nu: _student_t_nll(nees, sharpness, 3, nu) for nu in nus
+  }
 
 
 @dataclass
 class AneesResult:
   r"""Average-NEES consistency test against the two-sided χ² interval.
 
-  For ``n`` per-step NEES values each :math:`\sim\chi^2_d` under a calibrated
+  For ``n`` independent NEES values each :math:`\sim\chi^2_d` under a calibrated
   belief, :math:`n\cdot\text{ANEES}\sim\chi^2_{nd}`, giving the acceptance
   interval :math:`[\chi^2_{nd,\alpha/2}/n,\ \chi^2_{nd,1-\alpha/2}/n]` for ANEES.
+  Trajectory errors drift, so consecutive poses are not independent and that
+  interval is far too narrow. The interval therefore uses
+  :math:`n_\mathrm{eff} = n/\tau` in place of ``n``, with :math:`\tau` the
+  autocorrelation time of the NEES series (which must be in time order).
   ``anees > hi`` ⇒ ``optimistic`` (over-confident: error exceeds Σ);
   ``anees < lo`` ⇒ ``conservative`` (under-confident: Σ too large);
   otherwise ``consistent``. Non-finite NEES values (non-PD Σ) are dropped.
@@ -303,9 +304,11 @@ class AneesResult:
   lo: float
   hi: float
   verdict: str
-  # Robust companion to the mean ANEES (outlier-dominated): median ~= dof when
-  # the bulk is calibrated, so median << anees flags tail over-confidence.
+  # Robust companion to the mean ANEES (outlier-dominated): it sits at the
+  # chi2 median (2.37 for dof 3) when the bulk is calibrated, so
+  # median << anees flags tail over-confidence.
   median: float = float("nan")
+  n_eff: float = float("nan")  # n over the autocorrelation time
 
   def to_dict(self) -> dict[str, float | int | str]:
     return asdict(self)
@@ -323,8 +326,9 @@ def anees_consistency(
     return AneesResult(nan, dof, 0, nan, nan, "undefined", nan)
   anees = float(vals.mean())
   median = float(np.median(vals))
-  lo = float(chi2.ppf(alpha / 2.0, df=n * dof) / n)
-  hi = float(chi2.ppf(1.0 - alpha / 2.0, df=n * dof) / n)
+  n_eff = n / autocorrelation_time(vals)
+  lo = float(chi2.ppf(alpha / 2.0, df=n_eff * dof) / n_eff)
+  hi = float(chi2.ppf(1.0 - alpha / 2.0, df=n_eff * dof) / n_eff)
   verdict = (
     "optimistic"
     if anees > hi
@@ -333,5 +337,12 @@ def anees_consistency(
     else "consistent"
   )
   return AneesResult(
-    anees=anees, dof=dof, n=n, lo=lo, hi=hi, verdict=verdict, median=median
+    anees=anees,
+    dof=dof,
+    n=n,
+    lo=lo,
+    hi=hi,
+    verdict=verdict,
+    median=median,
+    n_eff=n_eff,
   )

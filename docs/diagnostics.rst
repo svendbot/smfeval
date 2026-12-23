@@ -39,7 +39,9 @@ translation sigma; pairs above :math:`\sim 0.3` are flagged. Matching error
 shrinks the short-window covariance the same way genuine local over-confidence
 does, so when many pairs fire, re-score with ``--sync=interpolate_ref`` (a GP on
 :math:`SE(3)` queried at each estimate timestamp) before trusting a
-short-horizon calibration finding.
+short-horizon calibration finding. Estimates that fall inside a reference gap
+longer than 2.2 kernel length scales are dropped, not interpolated; for a
+reference slower than about 5 Hz raise ``--sync_length_scale`` to match.
 
 Reading the confidence intervals
 --------------------------------

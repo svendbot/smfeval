@@ -12,6 +12,10 @@ smfeval nees traj.SQUARE ref-tum.txt \
   --body-frame-transform spires_imu_to_lidar.json
 ```
 
+> **Needs a rerun.** This output predates the fix that rotates the position
+> covariance into the body frame (`native_to_right_perturbation`). On the
+> regression excerpt of this run the fix moves k by -3% (2.27 to 2.21).
+
 Output (verbatim):
 
 ```

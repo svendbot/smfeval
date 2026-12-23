@@ -5,7 +5,7 @@ Nominal coverage :math:`1-\alpha`.
 
 import numpy as np
 
-from smfeval.format import TangentOrder
+from smfeval.format import TangentConvention, TangentOrder
 from smfeval.scoring._predictive import translation_samples
 from smfeval.steps import Step
 
@@ -46,9 +46,19 @@ def interval_score(
 
 
 def interval_from_samples(
-  samples: np.ndarray, alpha: float = 0.1
+  samples: np.ndarray, alpha: float = 0.1, weights: np.ndarray | None = None
 ) -> tuple[float, float]:
-  r"""Equal-tailed empirical :math:`(\alpha/2,\ 1-\alpha/2)` interval."""
+  r"""Equal-tailed empirical :math:`(\alpha/2,\ 1-\alpha/2)` interval.
+
+  With ``weights`` the quantiles are those of the weighted discrete
+  distribution (inverse CDF).
+  """
+  if weights is not None:
+    rank = np.argsort(samples)
+    cdf = np.cumsum(weights[rank])
+    at = np.searchsorted(cdf, np.array([alpha / 2.0, 1.0 - alpha / 2.0]))
+    lo, hi = samples[rank][np.minimum(at, samples.size - 1)]
+    return float(lo), float(hi)
   lo = float(np.quantile(samples, alpha / 2.0))
   hi = float(np.quantile(samples, 1.0 - alpha / 2.0))
   return lo, hi
@@ -61,6 +71,7 @@ def translation_magnitude_interval_score(
   n_samples: int = 128,
   rng: np.random.Generator | None = None,
   tangent_order: TangentOrder = TangentOrder.TRANS_ROT,
+  tangent_convention: TangentConvention = TangentConvention.RIGHT,
 ) -> float:
   r"""Interval score on translation magnitude :math:`\lVert t - \mu_t\rVert`.
 
@@ -70,8 +81,10 @@ def translation_magnitude_interval_score(
   :math:`y = \lVert t_\mathrm{ref} - \mu_t\rVert`.
   """
   rng = rng if rng is not None else np.random.default_rng(0)
-  samples, mu = translation_samples(pred_step, n_samples, rng, tangent_order)
+  samples, mu, weights = translation_samples(
+    pred_step, n_samples, rng, tangent_order, tangent_convention
+  )
   mags = np.linalg.norm(samples - mu, axis=1)
-  lo, hi = interval_from_samples(mags, alpha)
+  lo, hi = interval_from_samples(mags, alpha, weights)
   obs = float(np.linalg.norm(ref_translation - mu))
   return interval_score(lo, hi, obs, alpha)

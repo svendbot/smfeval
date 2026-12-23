@@ -110,10 +110,16 @@ input.
 - Writers flush at timestep boundaries. Readers tolerate a truncated final
   timestep (append-safe).
 - Ensemble size may vary across timesteps (KLD-sampling, dynamic resampling).
+- Timestamps are non-decreasing. Readers reject files where they run backwards,
+  a `FORMAT` other than the current one, or a `TIMESTAMP_UNIT` other than
+  `seconds`.
 - Weights are stored in the filter's native form (linear or log, normalized or
   not). Normalization is a scoring-time derivation.
 - Gaussian covariances are the 6×6 pose marginal in the declared tangent
   convention. Writers convert from algorithm-native conventions at write time.
+  In particular, a filter whose position error is additive in the world frame
+  (an R^3 x SO(3) state, as in IKFoM) must rotate its position block by
+  `R^T` before declaring `right_perturbation`.
 
 ### Design Principle
 

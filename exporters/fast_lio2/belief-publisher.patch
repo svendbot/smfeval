@@ -21,11 +21,12 @@ new file mode 100644
 index 0000000..86979ae
 --- /dev/null
 +++ b/msg/Belief.msg
-@@ -0,0 +1,12 @@
-+# Gaussian belief over SE(3) pose for SQUARE/0.2 (gaussian_se3 representation).
+@@ -0,0 +1,13 @@
++# Gaussian belief over SE(3) pose (converted to SQUARE gaussian_se3 offline).
 +# Mean:       standard ROS pose (TUM-compatible: tx, ty, tz, qx, qy, qz, qw).
 +# Covariance: 6x6 in IKFoM-native tangent space, row-major.
-+#   TANGENT_CONVENTION: right_perturbation
++#   Position error is additive in the world frame; rotation error is a right
++#   perturbation. bag_to_square.py converts to SQUARE right_perturbation.
 +#   TANGENT_ORDER:      translation_rotation  (pos at [0..2], rot at [3..5])
 +#   ROTATION_PARAM:     axis_angle
 +# gauge: which DoF the algorithm pinned by initialization
@@ -68,8 +69,8 @@ index fc41408..a29b248 100644
          odomAftMapped.pose.covariance[i*6 + 5] = P(k, 2);
      }
  
-+    // 6x6 tangent-space covariance in IKFoM-native order (translation_rotation,
-+    // right_perturbation, axis_angle). See msg/Belief.msg for the full convention.
++    // 6x6 IKFoM-native covariance (world-frame position, then right-perturbed
++    // rotation, axis_angle). See msg/Belief.msg for the full convention.
 +    fast_lio::Belief beliefMsg;
 +    beliefMsg.header = odomAftMapped.header;
 +    beliefMsg.pose = odomAftMapped.pose.pose;

@@ -6,6 +6,7 @@
   "type": "object",
   "required": [
     "schema_version",
+    "poses",
     "sync",
     "alignment",
     "ensemble",
@@ -13,6 +14,8 @@
     "calibration",
     "calibration_split",
     "bias_variance",
+    "relative_crps",
+    "student_t",
     "recommendations",
     "diagnoses"
   ],
@@ -21,6 +24,11 @@
     "schema_version": {
       "type": "string",
       "description": "Report contract version. Bumped when the report structure changes."
+    },
+    "poses": {
+      "type": "object",
+      "description": "Pose counts: matched, held_out for the alignment fit, unusable (no usable belief), scored.",
+      "additionalProperties": {"type": "integer"}
     },
     "sync": {
       "type": "object",
@@ -40,7 +48,7 @@
     },
     "calibration": {
       "type": "object",
-      "description": "Ellipsoidal coverage with its exact binomial p-value, and standardized-residual calibration."
+      "description": "Ellipsoidal coverage with its binomial p-value on the effective sample size, and standardized-residual calibration."
     },
     "calibration_split": {
       "type": ["object", "null"],
@@ -50,6 +58,15 @@
       "type": ["array", "null"],
       "items": {"type": "object"},
       "description": "Per-window track-frame bias/variance (under --calibration), else null."
+    },
+    "relative_crps": {
+      "type": ["array", "null"],
+      "items": {"type": "object"},
+      "description": "Relative translation CRPS per window (under --rpe-window), else null."
+    },
+    "student_t": {
+      "type": ["object", "null"],
+      "description": "Student-t belief-transform sweep (under --student-t), else null."
     },
     "recommendations": {
       "type": "array",

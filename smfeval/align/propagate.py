@@ -9,6 +9,7 @@ For Sim(3), the scale `s` enters the translation block of the Adjoint and
 multiplies translations.
 """
 
+from dataclasses import replace
 from typing import TypeVar, cast
 
 import numpy as np
@@ -95,14 +96,7 @@ def propagate_step(
       rots = Rotation.from_quat(step.particles[:, 3:]).as_matrix()
       new_rots = R @ rots  # broadcast (3,3) x (n,3,3) -> (n,3,3)
       new[:, 3:] = Rotation.from_matrix(new_rots).as_quat()
-      return cast(
-        StepT,
-        EnsembleStep(
-          timestamp=step.timestamp,
-          particles=new,
-          weights=None if step.weights is None else step.weights.copy(),
-        ),
-      )
+      return cast(StepT, replace(step, particles=new))
     case _:
       raise TypeError(f"unsupported step type {type(step).__name__}")
 
@@ -175,13 +169,6 @@ def apply_body_transform(
       new[:, :3] = step.particles[:, :3] + np.einsum("nij,j->ni", rots, t_off)
       new_rots = np.einsum("nij,jk->nik", rots, R_off)
       new[:, 3:] = Rotation.from_matrix(new_rots).as_quat()
-      return cast(
-        StepT,
-        EnsembleStep(
-          timestamp=step.timestamp,
-          particles=new,
-          weights=None if step.weights is None else step.weights.copy(),
-        ),
-      )
+      return cast(StepT, replace(step, particles=new))
     case _:
       raise TypeError(f"unsupported step type {type(step).__name__}")

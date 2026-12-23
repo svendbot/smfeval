@@ -1,5 +1,11 @@
 {
   "schema_version": "3.0",
+  "poses": {
+    "matched": 6,
+    "held_out": 0,
+    "unusable": 0,
+    "scored": 6
+  },
   "sync": {
     "mode": "nearest",
     "n_matched": 6,
@@ -78,6 +84,8 @@
   "calibration": {},
   "calibration_split": null,
   "bias_variance": null,
+  "relative_crps": null,
+  "student_t": null,
   "recommendations": [],
   "diagnoses": []
 }

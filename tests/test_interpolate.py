@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from smfeval.sync import interpolate_ref_at
+from tests._factories import Q_ID
 
 
 def _circular_trajectory(n: int = 60, radius: float = 1.0, omega: float = 1.0):
@@ -12,7 +13,7 @@ def _circular_trajectory(n: int = 60, radius: float = 1.0, omega: float = 1.0):
   pos = np.column_stack(
     [radius * np.cos(omega * t), radius * np.sin(omega * t), 0.1 * t]
   )
-  quat = np.tile(np.array([0.0, 0.0, 0.0, 1.0]), (n, 1))
+  quat = np.tile(Q_ID, (n, 1))
   return t, pos, quat
 
 
@@ -31,7 +32,7 @@ def test_interpolation_variance_grows_with_distance():
   # Two reference samples bracketing a gap; variance should be highest in the middle.
   t_ref = np.array([0.0, 1.0])
   pos_ref = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
-  q_ref = np.tile(np.array([0.0, 0.0, 0.0, 1.0]), (2, 1))
+  q_ref = np.tile(Q_ID, (2, 1))
   queries = np.array([0.0, 0.25, 0.5, 0.75, 1.0])
   _, _, cov, keep = interpolate_ref_at(
     queries,
@@ -85,3 +86,24 @@ def test_too_few_samples_rejected():
       np.array([[0.0, 0.0, 0.0]]),
       np.array([[0.0, 0.0, 0.0, 1.0]]),
     )
+
+
+def test_queries_inside_a_reference_gap_are_dropped():
+  """The GP reverts to its prior mid-gap; those poses must not be scored."""
+  t_ref = np.concatenate([np.arange(0, 80), np.arange(130, 200)]) * 0.1
+  pos = np.column_stack([t_ref, 0 * t_ref, 0 * t_ref])  # 1 m/s
+  quat = np.tile(Q_ID, (t_ref.size, 1))
+  query = np.arange(5.0, 15.0, 0.0333)
+  t_out, _, _, keep = interpolate_ref_at(query, t_ref, pos, quat)
+  np.testing.assert_array_equal(keep, (query <= 7.9) | (query >= 13.0))
+  assert np.abs(t_out[keep, 0] - query[keep]).max() < 0.01
+
+
+def test_reference_sample_beside_a_gap_is_kept():
+  t_ref = np.array([0.0, 0.1, 5.0, 5.1])
+  pos = np.column_stack([t_ref, 0 * t_ref, 0 * t_ref])
+  quat = np.tile(Q_ID, (4, 1))
+  _, _, _, keep = interpolate_ref_at(
+    np.array([0.1, 2.0, 5.0]), t_ref, pos, quat
+  )
+  assert keep.tolist() == [True, False, True]

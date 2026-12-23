@@ -17,6 +17,14 @@ def recommendations(rep: Report) -> list[str]:
   ensemble = rep.ensemble
   cal = rep.calibration
 
+  unusable = rep.poses.get("unusable", 0)
+  if unusable:
+    out.append(
+      f"{unusable} of {rep.poses['matched']} matched poses have no usable "
+      "belief (covariance not positive definite, or weights that do not "
+      "normalize) and were not scored; the numbers describe the rest."
+    )
+
   if sync_risk_flagged(sync):
     frac = 100.0 * sync_risk_excess_fraction(sync)
     out.append(
@@ -27,7 +35,8 @@ def recommendations(rep: Report) -> list[str]:
 
   traj_len = alignment.get("trajectory_length_m")
   dof = alignment.get("dof_removed", 0)
-  if traj_len and dof and dof > 0 and traj_len < 50.0 * dof:
+  in_sample = not rep.poses.get("held_out")
+  if in_sample and traj_len and dof and traj_len < 50.0 * dof:
     out.append(
       f"{dof} DoF removed over {traj_len:.0f} m of trajectory; "
       "post-alignment residuals are biased low. Consider --n_to_align "

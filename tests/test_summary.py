@@ -4,6 +4,7 @@ from smfeval.scoring.summary import (
   politis_white_block_length,
   summarize,
 )
+from tests._factories import ar1
 
 
 def test_summary_shape_and_values():
@@ -65,16 +66,6 @@ def test_summary_to_dict_round_trip():
   assert "block_length" in d
 
 
-def _ar1(n: int, rho: float, rng: np.random.Generator) -> np.ndarray:
-  """Stationary AR(1): x_t = ρ x_{t-1} + ε_t, ε_t ~ N(0, 1-ρ²)."""
-  x = np.empty(n)
-  x[0] = rng.normal() / np.sqrt(max(1.0 - rho**2, 1e-12))
-  noise = rng.normal(scale=np.sqrt(max(1.0 - rho**2, 1e-12)), size=n)
-  for t in range(1, n):
-    x[t] = rho * x[t - 1] + noise[t]
-  return x
-
-
 def test_pw_block_length_near_one_for_white_noise():
   rng = np.random.default_rng(0)
   x = rng.normal(size=2000)
@@ -84,8 +75,8 @@ def test_pw_block_length_near_one_for_white_noise():
 
 def test_pw_block_length_grows_with_autocorrelation():
   rng = np.random.default_rng(0)
-  low = politis_white_block_length(_ar1(2000, 0.0, rng))
-  high = politis_white_block_length(_ar1(2000, 0.9, rng))
+  low = politis_white_block_length(ar1(rng, 2000, 0.0))
+  high = politis_white_block_length(ar1(rng, 2000, 0.9))
   assert high > 3.0 * low, (
     f"high ρ should give a larger block: low={low}, high={high}"
   )
@@ -102,7 +93,7 @@ def test_pw_block_length_heavy_autocorrelation_no_indexerror():
   Deterministically triggered by n=1000, rho=0.9, seed=0.
   """
   rng = np.random.default_rng(0)
-  b = politis_white_block_length(_ar1(1000, 0.9, rng))
+  b = politis_white_block_length(ar1(rng, 1000, 0.9))
   assert np.isfinite(b) and b >= 1.0
 
 
@@ -111,7 +102,7 @@ def test_block_bootstrap_ci_widens_with_autocorrelation():
   mean than the iid bootstrap on the same series, because the iid bootstrap
   underestimates the long-run variance."""
   rng = np.random.default_rng(7)
-  x = _ar1(1000, 0.85, rng)
+  x = ar1(rng, 1000, 0.85)
   iid = summarize(
     x, n_bootstrap=4000, block_length=1.0, rng=np.random.default_rng(0)
   )

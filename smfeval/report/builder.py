@@ -1,6 +1,6 @@
 """Assemble the report dict from sync, alignment, scoring, and calibration outputs."""
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import numpy as np
@@ -20,24 +20,31 @@ from smfeval.sync.risk import DEFAULT_SYNC_RISK_THRESHOLD
 # Gaussian-validity section were removed.
 # 3.0: the PIT/KS check was removed — calibration now carries "coverage_p"
 # (exact binomial p on the ellipsoidal hit rate) and "n_coverage" in place of
-# "ks_p_translation"; sync carries "risk_n", the pairs with a defined risk.
+# "ks_p_translation"; sync carries "risk_n", the pairs with a defined risk;
+# "poses", "relative_crps" and "student_t" were added at the top level.
 REPORT_SCHEMA_VERSION = "3.0"
 
 
 @dataclass
 class Report:
   schema_version: str = REPORT_SCHEMA_VERSION
+  # How many poses each stage removed: matched, held_out, unusable, scored.
+  poses: dict[str, int] = field(default_factory=dict)
   sync: dict[str, Any] = field(default_factory=dict)
   alignment: dict[str, Any] = field(default_factory=dict)
   ensemble: dict[str, Any] | None = None
   scores: dict[str, Any] = field(default_factory=dict)
   calibration: dict[str, Any] = field(default_factory=dict)
-  # Populated under --calibration: {"absolute": {joint,translation,rotation},
+  # Populated under --calibration: {"absolute": {translation},
   # "windowed": [...]} of the log-score calibration/sharpness split.
   calibration_split: dict[str, Any] | None = None
   # Populated under --calibration: per-window track-frame bias/variance
   # (bias_fraction + dominant axis), read by diagnose() for systematic bias.
   bias_variance: list[dict[str, Any]] | None = None
+  # Populated under --rpe-window: one RelativeCrpsResult dict per window.
+  relative_crps: list[dict[str, Any]] | None = None
+  # Populated under --student-t: Gaussian baseline, nu sweep, best nu.
+  student_t: dict[str, Any] | None = None
   recommendations: list[str] = field(default_factory=list)
   # Structured, actionable diagnoses; list of Diagnosis dataclasses.
   diagnoses: list[Any] = field(default_factory=list)
@@ -60,8 +67,16 @@ def build_report(
   trajectory_length_m: float | None,
   sync_mode: SyncMode = SyncMode.NEAREST,
   sync_risk_threshold: float = DEFAULT_SYNC_RISK_THRESHOLD,
+  n_held_out: int = 0,
+  n_unusable: int = 0,
 ) -> Report:
   rep = Report()
+  rep.poses = {
+    "matched": match.n_matched,
+    "held_out": n_held_out,
+    "unusable": n_unusable,
+    "scored": match.n_matched - n_held_out - n_unusable,
+  }
 
   # Pairs whose sync risk is defined (nan where the step has no sigma, e.g. a
   # deterministic estimate): both the excess count and the quantiles are over
@@ -114,13 +129,6 @@ def build_report(
   rep.scores = {k: v.to_dict() for k, v in scores.items()}
 
   if calibration is not None:
-    rep.calibration = {
-      "coverage": calibration.coverage,
-      "nominal_coverage": calibration.nominal_coverage,
-      "n_coverage": calibration.n_coverage,
-      "coverage_p": calibration.coverage_p,
-      "z_translation_mean": calibration.z_translation_mean,
-      "z_translation_std": calibration.z_translation_std,
-    }
+    rep.calibration = asdict(calibration)
 
   return rep

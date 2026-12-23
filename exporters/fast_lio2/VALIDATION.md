@@ -16,12 +16,13 @@ smfeval nees traj.SQUARE ref-tum.txt \
 Output (verbatim):
 
 ```
-median NEES 1.04e3   (calibrated: 2.37)
-covariance scale gap k = 441, ~21x too tight per axis
+median NEES 985   (calibrated: 2.37)
+covariance scale gap k = 416, ~20.4x too tight per axis
 90% coverage: 0.000  (calibrated: 0.900)
 ```
 
-The exporter publishes the raw per-scan IKFoM covariance; the verdict shows
+The exporter publishes the raw per-scan IKFoM covariance, with its world-frame
+position block rotated into the body frame that `right_perturbation` declares; the verdict shows
 the well-documented overconfidence of that covariance, which is the point —
 the exporter is judged on whether it faithfully exports the filter's belief,
 not on whether that belief is calibrated.

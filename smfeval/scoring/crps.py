@@ -21,9 +21,8 @@ prediction, and estimation*. JASA 102(477), 359–378.
 import numpy as np
 from scipy.stats import norm
 
-from smfeval.format import TangentOrder
+from smfeval.format import TangentConvention, TangentOrder
 from smfeval.scoring._kernel import crps_estimator
-from smfeval.se3.lie import trans_slice
 from smfeval.steps import DeterministicStep, EnsembleStep, GaussianStep, Step
 
 _INV_SQRT_PI = 1.0 / np.sqrt(np.pi)
@@ -53,25 +52,28 @@ def translation_crps(
   pred_step: Step,
   ref_translation: np.ndarray,
   tangent_order: TangentOrder = TangentOrder.TRANS_ROT,
+  tangent_convention: TangentConvention = TangentConvention.RIGHT,
 ) -> float:
   r"""Mean per-axis CRPS over the three translation components.
 
-  Gaussian predictive: closed form (Gneiting & Raftery 2007, after eq. 20).
-  Ensemble predictive: per-axis U-statistic estimator over the full
-  ensemble (the filter sets the sample count; we do not subsample).
+  Gaussian predictive: closed form (Gneiting & Raftery 2007, after eq. 20)
+  on the world-frame position covariance.
+  Ensemble predictive: per-axis estimator over the full, weighted ensemble
+  (the filter sets the sample count; we do not subsample).
   Deterministic: per-axis absolute error.
   """
   match pred_step:
     case GaussianStep():
-      sl = trans_slice(tangent_order)
-      sigma = np.sqrt(np.diag(pred_step.covariance)[sl])
+      cov_p = pred_step.position_covariance(tangent_order, tangent_convention)
+      sigma = np.sqrt(np.diag(cov_p))
       return float(
         _gaussian_crps(pred_step.translation, sigma, ref_translation).mean()
       )
     case EnsembleStep():
       samples = pred_step.particles[:, :3]
+      weights = pred_step.probabilities
       axis_scores = [
-        crps_estimator(samples[:, i], float(ref_translation[i]))
+        crps_estimator(samples[:, i], float(ref_translation[i]), weights)
         for i in range(3)
       ]
       return float(np.mean(axis_scores))

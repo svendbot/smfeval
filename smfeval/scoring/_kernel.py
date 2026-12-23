@@ -10,7 +10,7 @@ prediction, and estimation*. JASA 102(477), 359–378.
 """
 
 import numpy as np
-from scipy.spatial.distance import pdist
+from scipy.spatial.distance import pdist, squareform
 
 
 def sample_gaussian_tangent(
@@ -23,9 +23,11 @@ def sample_gaussian_tangent(
 
 
 def energy_score_estimator(
-  samples: np.ndarray, observation: np.ndarray
+  samples: np.ndarray,
+  observation: np.ndarray,
+  weights: np.ndarray | None = None,
 ) -> float:
-  r"""Unbiased Monte-Carlo estimator of the energy score.
+  r"""Energy score of a point cloud, optionally weighted.
 
   :math:`\mathrm{ES}(F, y) = \mathbb{E}\lVert X-y\rVert - \tfrac12\mathbb{E}\lVert X-X'\rVert`.
 
@@ -40,6 +42,13 @@ def energy_score_estimator(
   The :math:`\tfrac{1}{m(m-1)}` weighting (rather than :math:`1/m^2`)
   yields the unbiased U-statistic estimator.
 
+  With ``weights`` (probabilities summing to 1) the cloud is not a sample
+  from the belief, it *is* the belief, so the score is the exact one for that
+  discrete distribution:
+  :math:`\sum_i w_i\lVert x_i-y\rVert - \tfrac12\sum_{i,j} w_i w_j\lVert x_i-x_j\rVert`.
+  The U-statistic correction would be wrong here: it is discontinuous as the
+  weight collapses onto one particle.
+
   References:
   -----------
   Gneiting & Raftery (2007), eqs. (21)–(22).
@@ -48,7 +57,11 @@ def energy_score_estimator(
   if m == 0:
     return float("nan")
   diffs = samples - observation
-  term1 = float(np.linalg.norm(diffs, axis=1).mean())
+  dists = np.linalg.norm(diffs, axis=1)
+  if weights is not None:
+    spread = weights @ squareform(pdist(samples), checks=False) @ weights
+    return float(weights @ dists - 0.5 * spread)
+  term1 = float(dists.mean())
   if m == 1:
     return term1
   # pdist gives the strict upper triangle: no diagonal, half the work of
@@ -57,11 +70,16 @@ def energy_score_estimator(
   return term1 - 0.5 * term2
 
 
-def crps_estimator(samples: np.ndarray, observation: float) -> float:
-  r"""Unbiased Monte-Carlo estimator of the univariate CRPS.
+def crps_estimator(
+  samples: np.ndarray,
+  observation: float,
+  weights: np.ndarray | None = None,
+) -> float:
+  r"""Univariate CRPS of a point cloud, optionally weighted.
 
   :math:`\mathrm{CRPS}(F, y) = \mathbb{E}|X-y| - \tfrac12\mathbb{E}|X-X'|`
-  (the 1-D specialisation of the energy score).
+  (the 1-D specialisation of the energy score, with the same treatment of
+  ``weights`` as :func:`energy_score_estimator`).
 
   References:
   -----------
@@ -70,7 +88,15 @@ def crps_estimator(samples: np.ndarray, observation: float) -> float:
   m = samples.size
   if m == 0:
     return float("nan")
-  term1 = float(np.abs(samples - observation).mean())
+  dists = np.abs(samples - observation)
+  if weights is not None:
+    # sum_{i<j} w_i w_j (x_(j) - x_(i)) = sum_i w_i x_(i) (W_below - W_above)
+    rank = np.argsort(samples)
+    xs, w = samples[rank], weights[rank]
+    cum = np.cumsum(w)
+    half_spread = (w * xs) @ ((cum - w) - (cum[-1] - cum))
+    return float(weights @ dists - half_spread)
+  term1 = float(dists.mean())
   if m == 1:
     return term1
   # In 1-D the pairwise sum has an O(m log m) closed form on the order

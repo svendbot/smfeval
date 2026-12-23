@@ -1,21 +1,23 @@
 {
-  "median_nees": 13856846528.1,
+  "median_nees": 10991084230.7,
   "calibrated_median": 2.36597388438,
-  "k": 5856719983.08,
-  "per_axis_factor": 76529.2099991,
+  "k": 4645479945.18,
+  "per_axis_factor": 68157.7577769,
   "scale_direction": "too tight",
   "coverage": 0.0,
   "nominal_coverage": 0.9,
   "dof": 3,
   "n": 309,
+  "n_unusable": 0,
   "direction": "too tight",
   "anees": {
-    "anees": 35452027353.5,
+    "anees": 31934577878.1,
     "dof": 3,
     "n": 309,
-    "lo": 2.73306684131,
-    "hi": 3.27919213477,
+    "lo": 1.72020859024,
+    "hi": 4.62984914376,
     "verdict": "optimistic",
-    "median": 13856846528.1
+    "median": 10991084230.7,
+    "n_eff": 10.7735920912
   }
 }

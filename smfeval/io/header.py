@@ -1,6 +1,7 @@
 from typing import TextIO
 
 from smfeval.format import (
+  FORMAT_VERSION,
   FormatError,
   Gauge,
   Representation,
@@ -93,11 +94,17 @@ def _build(raw: dict[str, str]) -> SquareHeader:
     if k not in raw:
       raise FormatError(f"missing required header field: {k}")
   fmt = raw["FORMAT"]
-  if not fmt.startswith("SQUARE/"):
-    raise FormatError(f"unrecognized FORMAT: {fmt!r}")
+  if fmt != FORMAT_VERSION:
+    raise FormatError(
+      f"unsupported FORMAT: {fmt!r} (this version reads {FORMAT_VERSION})"
+    )
+  if raw["TIMESTAMP_UNIT"] != "seconds":
+    raise FormatError(
+      f"unsupported TIMESTAMP_UNIT: {raw['TIMESTAMP_UNIT']!r} (expected seconds)"
+    )
 
-  rep = _enum(Representation, "REPRESENTATION", raw["REPRESENTATION"])
-  gauge = _enum(Gauge, "GAUGE", raw["GAUGE"])
+  rep = parse_enum(Representation, "REPRESENTATION", raw["REPRESENTATION"])
+  gauge = parse_enum(Gauge, "GAUGE", raw["GAUGE"])
 
   h = SquareHeader(
     format_version=fmt,
@@ -114,10 +121,12 @@ def _build(raw: dict[str, str]) -> SquareHeader:
     for k in _GAUSSIAN_REQUIRED:
       if k not in raw:
         raise FormatError(f"missing field for gaussian_se3: {k}")
-    h.tangent_convention = _enum(
+    h.tangent_convention = parse_enum(
       TangentConvention, "TANGENT_CONVENTION", raw["TANGENT_CONVENTION"]
     )
-    h.tangent_order = _enum(TangentOrder, "TANGENT_ORDER", raw["TANGENT_ORDER"])
+    h.tangent_order = parse_enum(
+      TangentOrder, "TANGENT_ORDER", raw["TANGENT_ORDER"]
+    )
     if raw["ROTATION_PARAM"] != "axis_angle":
       raise FormatError(
         f"unsupported ROTATION_PARAM: {raw['ROTATION_PARAM']!r} (expected axis_angle)"
@@ -128,7 +137,9 @@ def _build(raw: dict[str, str]) -> SquareHeader:
       if k not in raw:
         raise FormatError(f"missing field for ensemble_se3: {k}")
     h.weighted = _bool("WEIGHTED", raw["WEIGHTED"])
-    h.weight_format = _enum(WeightFormat, "WEIGHT_FORMAT", raw["WEIGHT_FORMAT"])
+    h.weight_format = parse_enum(
+      WeightFormat, "WEIGHT_FORMAT", raw["WEIGHT_FORMAT"]
+    )
     h.weights_normalized = _bool(
       "WEIGHTS_NORMALIZED", raw["WEIGHTS_NORMALIZED"]
     )
@@ -143,7 +154,7 @@ def _build(raw: dict[str, str]) -> SquareHeader:
   return h
 
 
-def _enum(cls, key: str, value: str):
+def parse_enum(cls, key: str, value: str):
   try:
     return cls(value)
   except ValueError as e:

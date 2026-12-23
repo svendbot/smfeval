@@ -20,7 +20,7 @@ from smfeval.io.triangular import (
 from smfeval.scoring.bias_variance import _AXES, bias_variance
 from smfeval.scoring.crps import _gaussian_crps
 from smfeval.scoring.logscore import (
-  _gaussian_neg_log_density,
+  _score_components,
   anees_consistency,
   gaussian_log_score_components,
   student_t_neg_log_density,
@@ -256,7 +256,7 @@ def test_relative_mean_z2_scales_inverse_with_covariance(traj, cov, c):
 @given(xi=_vec(6, -2.0, 2.0), cov=spd6(scale_lo=1.0, scale_hi=10.0))
 def test_student_t_matches_gaussian_at_large_nu(xi, cov):
   t_nll = student_t_neg_log_density(xi, cov, nu=1e7)
-  g_nll = _gaussian_neg_log_density(xi, cov)
+  g_nll = _score_components(xi, cov).log_score
   assert np.isclose(t_nll, g_nll, atol=1e-3)
 
 

@@ -47,7 +47,7 @@ print("data ready:", list(FILES))
 
 # %% [markdown]
 # Median NEES around 10^3 against a calibrated reference of 2.37: the published
-# covariance is about 440x too tight (around 21x per axis), and the 90% credible
+# covariance is about 420x too tight (around 20x per axis), and the 90% credible
 # ellipsoid never contains the truth. The belief is wrong even where the
 # trajectory is accurate, which is what mean-based metrics (ATE/RPE) cannot see.
 #
@@ -166,5 +166,5 @@ fig.tight_layout()
 #
 # `smfeval pair a.SQUARE b.SQUARE` aligns filter A to filter B (the reference is
 # never consulted) and scores the difference under the summed covariances. An
-# elevated pairwise NEES certifies overconfidence with no reference at all,
-# and it is a lower bound on the miscalibration. See the README for details.
+# elevated pairwise NEES certifies, with no reference at all, that at least one
+# of the two is overconfident. See the README for details.

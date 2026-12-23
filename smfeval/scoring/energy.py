@@ -21,13 +21,10 @@ prediction, and estimation*. JASA 102(477), 359–378.
 
 import numpy as np
 
-from smfeval.format import TangentOrder
-from smfeval.scoring._kernel import (
-  energy_score_estimator,
-  sample_gaussian_tangent,
-)
-from smfeval.se3.lie import trans_slice
-from smfeval.steps import DeterministicStep, EnsembleStep, GaussianStep, Step
+from smfeval.format import TangentConvention, TangentOrder
+from smfeval.scoring._kernel import energy_score_estimator
+from smfeval.scoring._predictive import translation_samples
+from smfeval.steps import Step
 
 
 def energy_score(
@@ -36,6 +33,7 @@ def energy_score(
   tangent_order: TangentOrder = TangentOrder.TRANS_ROT,
   n_samples: int = 128,
   rng: np.random.Generator | None = None,
+  tangent_convention: TangentConvention = TangentConvention.RIGHT,
 ) -> float:
   r"""Translation energy score at the predictive position.
 
@@ -51,18 +49,7 @@ def energy_score(
   """
   rng = rng if rng is not None else np.random.default_rng(0)
 
-  match pred_step:
-    case GaussianStep():
-      sl = trans_slice(tangent_order)
-      cov_t = pred_step.covariance[sl, sl]
-      samples = sample_gaussian_tangent(
-        pred_step.translation, cov_t, n_samples, rng
-      )
-      return energy_score_estimator(samples, ref_translation)
-    case EnsembleStep():
-      n = pred_step.particles.shape[0]
-      if n == 0:
-        return float("nan")
-      return energy_score_estimator(pred_step.particles[:, :3], ref_translation)
-    case DeterministicStep():
-      return float(np.linalg.norm(pred_step.translation - ref_translation))
+  samples, _, weights = translation_samples(
+    pred_step, n_samples, rng, tangent_order, tangent_convention
+  )
+  return energy_score_estimator(samples, ref_translation, weights)

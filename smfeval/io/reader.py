@@ -3,12 +3,34 @@ from typing import TextIO
 
 import numpy as np
 
-from smfeval.format import FormatError, Representation, SquareHeader
+from smfeval.format import (
+  FormatError,
+  Representation,
+  SquareHeader,
+  WeightFormat,
+)
 from smfeval.io.triangular import unpack_lower_triangular
 from smfeval.steps import DeterministicStep, EnsembleStep, GaussianStep, Step
 
 
 def iter_steps(f: TextIO, header: SquareHeader) -> Iterator[Step]:
+  """Parse data rows, rejecting timestamps that run backwards.
+
+  The spec requires non-decreasing timestamps, and matching, windowing, and
+  the autocorrelation estimate all silently misbehave without them.
+  """
+  previous = -np.inf
+  for step in _iter_rows(f, header):
+    if step.timestamp < previous:
+      raise FormatError(
+        f"timestamp {step.timestamp!r} follows {previous!r}; "
+        "timestamps must be non-decreasing"
+      )
+    previous = step.timestamp
+    yield step
+
+
+def _iter_rows(f: TextIO, header: SquareHeader) -> Iterator[Step]:
   if header.representation is Representation.GAUSSIAN_SE3:
     yield from _iter_gaussian(f)
   elif header.representation is Representation.ENSEMBLE_SE3:
@@ -100,6 +122,7 @@ def _iter_ensemble(f: TextIO, header: SquareHeader) -> Iterator[EnsembleStep]:
       timestamp=float(current_ts_str),  # type: ignore[arg-type]
       particles=np.array(particles),
       weights=np.array(weights) if weighted else None,
+      weight_format=header.weight_format or WeightFormat.LINEAR,
     )
 
   for lineno, line in _iter_with_truncation(_data_lines(f), expected):

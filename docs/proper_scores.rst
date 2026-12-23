@@ -21,8 +21,14 @@ Gaussian belief :math:`\mathcal N(\mu, \sigma^2)` it is closed form,
    \qquad \omega = \frac{y - \mu}{\sigma},
 
 with :math:`\Phi, \varphi` the standard normal CDF and PDF (Gneiting &
-Raftery 2007). For an ensemble it is the usual sample U-statistic. The reported
-value is the mean over the three axes.
+Raftery 2007). For an equally weighted ensemble it is the usual sample
+U-statistic; weighted particles are scored exactly, as the discrete
+distribution they define. The reported value is the mean over the three axes.
+
+The axes are world axes, so :math:`\sigma` comes from the world-frame position
+covariance: :math:`R\,\Sigma_t R^\top` for ``right_perturbation``, and with the
+rotation lever arm folded in for ``left_perturbation``. The energy score and the
+relative-pose windows use the same covariance.
 
 - **Units:** metres. **Direction:** smaller is sharper-and-accurate.
 - **How to read it:** CRPS rewards a sharp belief centred on the reference. When

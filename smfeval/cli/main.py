@@ -19,6 +19,7 @@ from smfeval.align.fit import AlignmentFit
 from smfeval.format import (
   FormatError,
   Gauge,
+  InputError,
   Representation,
   SquareHeader,
   TangentConvention,
@@ -26,14 +27,13 @@ from smfeval.format import (
   WeightFormat,
 )
 from smfeval.io import (
-  iter_steps,
   load_estimate,
   load_reference,
   load_square,
   looks_like_tum,
-  parse_header,
 )
 from smfeval.report import (
+  Report,
   build_report,
   diagnose,
   recommendations,
@@ -46,6 +46,7 @@ from smfeval.report.verdict import (
   render_pair_verdict,
 )
 from smfeval.scoring import (
+  AneesResult,
   ScoreSummary,
   anees_consistency,
   bias_variance,
@@ -63,12 +64,19 @@ from smfeval.scoring import (
 )
 from smfeval.scoring.pairwise import (
   PROPRIETY_CAVEAT,
-  PairInputError,
   pair_translation_nees,
 )
-from smfeval.se3.lie import homogeneous
+from smfeval.se3.lie import (
+  adjoint,
+  homogeneous,
+  is_positive_definite,
+  pose_matrix,
+  position_covariance,
+  trans_slice,
+)
 from smfeval.steps import DeterministicStep, EnsembleStep, GaussianStep, Step
 from smfeval.sync import (
+  MAX_GAP_LENGTH_SCALES,
   MatchResult,
   SyncMode,
   interpolate_ref_at,
@@ -78,6 +86,11 @@ from smfeval.sync import (
 )
 
 
+def _float_list(text: str) -> list[float]:
+  """Argparse type for comma-separated numbers."""
+  return [float(x) for x in text.split(",") if x.strip()]
+
+
 def _add_common_args(p: argparse.ArgumentParser) -> None:
   """Flags shared by the verbs that pair an estimate with a reference."""
   p.add_argument("--t_max_diff", type=float, default=0.01)
@@ -85,7 +98,13 @@ def _add_common_args(p: argparse.ArgumentParser) -> None:
   p.add_argument(
     "--align", default=None, choices=["none", "se3", "gravity_yaw", "sim3"]
   )
-  p.add_argument("--n_to_align", type=int, default=None)
+  p.add_argument(
+    "--n_to_align",
+    type=int,
+    default=None,
+    help="fit the alignment on the first N matched poses and score only the "
+    "remainder, so no scored pose enters the fit",
+  )
   p.add_argument(
     "--ref-body-frame",
     default=None,
@@ -126,7 +145,10 @@ def _add_common_args(p: argparse.ArgumentParser) -> None:
     "--sync_length_scale",
     type=float,
     default=0.1,
-    help="SE-kernel length scale in seconds when --sync=interpolate_ref",
+    help="SE-kernel length scale in seconds when --sync=interpolate_ref. "
+    "Estimates inside a reference gap longer than "
+    f"{MAX_GAP_LENGTH_SCALES:g} length scales are dropped, so raise this for "
+    "a slow reference.",
   )
   # escape hatch: estimates without a SQUARE header --------------------------
   p.add_argument(
@@ -210,11 +232,13 @@ def main(argv: list[str] | None = None) -> int:
   pp = sub.add_parser(
     "pair",
     help="no-reference verdict: score two filters against each other; "
-    "an elevated pairwise NEES certifies overconfidence with no "
-    "reference consulted (lower bound)",
+    "an elevated pairwise NEES certifies that at least one of them is "
+    "overconfident (k lower-bounds the worse one)",
   )
-  pp.add_argument("a", type=Path, help="SQUARE-format trajectory A (scored)")
-  pp.add_argument("b", type=Path, help="SQUARE-format trajectory B (reference)")
+  pp.add_argument(
+    "a", type=Path, help="SQUARE-format trajectory A (aligned to B)"
+  )
+  pp.add_argument("b", type=Path, help="SQUARE-format trajectory B")
   pp.add_argument("--t_max_diff", type=float, default=0.01)
   pp.add_argument("--alpha", type=float, default=0.05)
   pp.add_argument(
@@ -243,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
   ps.add_argument("--seed", type=int, default=0)
   ps.add_argument(
     "--rpe-window",
-    type=str,
+    type=_float_list,
     default=None,
     help="comma-separated relative-pose windows in seconds (e.g. "
     "'0.1,1,10') for short-window relative translation CRPS. Restores "
@@ -252,7 +276,7 @@ def main(argv: list[str] | None = None) -> int:
   )
   ps.add_argument(
     "--student-t",
-    type=str,
+    type=_float_list,
     default=None,
     help="comma-separated dof values (e.g. '3,5,10,30') for the Student-t "
     "belief-transform intervention: re-score the reference under a covariance-"
@@ -305,15 +329,17 @@ def main(argv: list[str] | None = None) -> int:
 
   args = parser.parse_args(argv)
 
-  if args.cmd == "validate":
-    return _validate(args.file, strict=args.strict)
-  if args.cmd == "nees":
-    return _nees(args)
-  if args.cmd == "pair":
-    return _pair(args)
-  if args.cmd == "score":
+  try:
+    if args.cmd == "validate":
+      return _validate(args.file, strict=args.strict)
+    if args.cmd == "nees":
+      return _nees(args)
+    if args.cmd == "pair":
+      return _pair(args)
     return _score(args)
-  return 1
+  except (FormatError, InputError, OSError) as e:
+    print(f"error: {e}", file=sys.stderr)
+    return 2
 
 
 # --strict per-row covariance magnitude plausibility bounds (m^2 / rad^2):
@@ -322,6 +348,7 @@ def main(argv: list[str] | None = None) -> int:
 _STRICT_DIAG_FLOOR = 1e-12
 _STRICT_DIAG_CEIL = 1e4
 _STRICT_MAX_REPORTED = 5
+_STRICT_QUAT_NORM_TOL = 1e-3
 
 
 def _strict_row_problems(k: int, s: Step) -> list[str]:
@@ -335,9 +362,7 @@ def _strict_row_problems(k: int, s: Step) -> list[str]:
     if np.all(diag == 0.0):
       problems.append(f"row {k}: covariance is all-zero (degenerate)")
     else:
-      try:
-        np.linalg.cholesky(cov)
-      except np.linalg.LinAlgError:
+      if not is_positive_definite(cov):
         problems.append(f"row {k}: covariance is not positive definite")
       if np.any(diag < _STRICT_DIAG_FLOOR) or np.any(diag > _STRICT_DIAG_CEIL):
         problems.append(
@@ -345,42 +370,41 @@ def _strict_row_problems(k: int, s: Step) -> list[str]:
           f"[{_STRICT_DIAG_FLOOR:g}, {_STRICT_DIAG_CEIL:g}]: "
           f"min {diag.min():.3g}, max {diag.max():.3g}"
         )
-  if isinstance(s, GaussianStep | DeterministicStep):
-    if not (
-      np.all(np.isfinite(s.translation)) and np.all(np.isfinite(s.quat_xyzw))
-    ):
-      problems.append(f"row {k}: non-finite pose")
+  if isinstance(s, EnsembleStep):
+    poses = s.particles
+    if s.weights is not None:
+      p = s.probabilities
+      negative = s.weight_format is WeightFormat.LINEAR and np.any(
+        s.weights < 0
+      )
+      if negative or p is None or not np.all(np.isfinite(p)):
+        problems.append(f"row {k}: weights do not normalize to probabilities")
+  else:
+    poses = np.concatenate([s.translation, s.quat_xyzw])[None, :]
+  if not np.all(np.isfinite(poses)):
+    problems.append(f"row {k}: non-finite pose")
+  elif np.any(
+    np.abs(np.linalg.norm(poses[:, 3:], axis=1) - 1.0) > _STRICT_QUAT_NORM_TOL
+  ):
+    problems.append(f"row {k}: quaternion is not unit norm")
   return problems
 
 
 def _validate(path: Path, strict: bool = False) -> int:
-  problems: list[str] = []
-  n_bad = 0
-  try:
-    with path.open() as f:
-      header = parse_header(f)
-      n = 0
-      for k, s in enumerate(iter_steps(f, header)):
-        n += 1
-        if not strict:
-          continue
-        row_problems = _strict_row_problems(k, s)
-        if row_problems:
-          n_bad += 1
-          problems.extend(row_problems)
-  except (FormatError, OSError) as e:
-    print(f"error: {e}", file=sys.stderr)
-    return 2
-
-  if problems:
-    for p in problems[:_STRICT_MAX_REPORTED]:
-      print(f"strict: {p}", file=sys.stderr)
-    print(
-      f"error: {path.name} failed strict validation "
-      f"({n_bad}/{n} rows with problems)",
-      file=sys.stderr,
-    )
-    return 2
+  header, steps = load_square(path)
+  n = len(steps)
+  if strict:
+    if not steps:
+      raise FormatError(f"{path.name} has no data rows")
+    by_row = [_strict_row_problems(k, s) for k, s in enumerate(steps)]
+    problems = [p for row in by_row for p in row]
+    if problems:
+      for p in problems[:_STRICT_MAX_REPORTED]:
+        print(f"strict: {p}", file=sys.stderr)
+      raise FormatError(
+        f"{path.name} failed strict validation "
+        f"({sum(map(bool, by_row))}/{n} rows with problems)"
+      )
   suffix = ", strict checks passed" if strict else ""
   print(
     f"ok: {path.name} ({header.representation.value}, {n} timesteps{suffix})"
@@ -398,10 +422,8 @@ def _json_default(obj):
   raise TypeError(f"not JSON serializable: {type(obj).__name__}")
 
 
-def _write_report_json(rep, path: Path) -> None:
-  with path.open("w") as f:
-    json.dump(asdict(rep), f, indent=2, default=_json_default)
-    f.write("\n")
+def _report_json(rep: Report) -> str:
+  return json.dumps(asdict(rep), indent=2, default=_json_default)
 
 
 def _load_ess_cfile(path: Path) -> tuple[np.ndarray, np.ndarray]:
@@ -411,9 +433,16 @@ def _load_ess_cfile(path: Path) -> tuple[np.ndarray, np.ndarray]:
   for raw in path.read_text().splitlines():
     if raw.startswith("#") or not raw.strip():
       continue
-    toks = raw.split()
-    ts.append(float(toks[0]))
-    c.append(float(toks[1]))
+    try:
+      t, factor = (float(tok) for tok in raw.split())
+    except ValueError as e:
+      raise FormatError(f"{path}: expected 'timestamp c', got {raw!r}") from e
+    if not (np.isfinite(factor) and factor > 0):
+      raise FormatError(f"{path}: inflation factor must be > 0, got {factor}")
+    ts.append(t)
+    c.append(factor)
+  if not ts:
+    raise FormatError(f"{path} has no data rows")
   return np.asarray(ts), np.asarray(c)
 
 
@@ -425,9 +454,14 @@ def _load_body_frame_transform(path: Path) -> np.ndarray:
   transform ``target_T_source`` where ``target`` is the estimate's body frame
   and ``source`` is the reference's body frame.
   """
-  data = json.loads(path.read_text())
-  R = np.array(data["R"], dtype=float).reshape(3, 3)
-  t = np.array(data["t"], dtype=float).reshape(3)
+  try:
+    data = json.loads(path.read_text())
+    R = np.array(data["R"], dtype=float).reshape(3, 3)
+    t = np.array(data["t"], dtype=float).reshape(3)
+  except (KeyError, TypeError, ValueError) as e:
+    raise FormatError(
+      f'{path}: expected JSON {{"R": [9 floats], "t": [3 floats]}} ({e!r})'
+    ) from e
   return homogeneous(R, t)
 
 
@@ -436,111 +470,103 @@ def _resolve_sync(
   est_steps: list,
   ref_steps: list,
   est_header: SquareHeader,
-) -> (
-  tuple[
-    MatchResult, list, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None
-  ]
-  | None
-):
+) -> tuple[
+  MatchResult, list, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None
+]:
   """Pair estimate and reference poses by --sync mode.
 
   Sixth element is the matched reference covariance (Q, 6, 6) under interpolate_ref
-  (the GP predictive Σ_ref), else None.
-
-  Prints to stderr and returns None on error (empty match / no overlap).
+  (the GP predictive Σ_ref), else None. Raises InputError when nothing matches.
   """
   est_ts = np.array([s.timestamp for s in est_steps])
   ref_ts = np.array([s.timestamp for s in ref_steps])
   ref_positions = np.array([s.translation for s in ref_steps])
   ref_quats = np.array([s.quat_xyzw for s in ref_steps])
 
-  match args.sync:
-    case SyncMode.INTERPOLATE_REF:
-      query_t = est_ts + args.t_offset
-      interp_t, interp_q, interp_cov, keep = interpolate_ref_at(
-        query_t,
-        ref_ts,
-        ref_positions,
-        ref_quats,
-        window=args.sync_window,
-        length_scale_s=args.sync_length_scale,
+  if args.sync is SyncMode.INTERPOLATE_REF:
+    query_t = est_ts + args.t_offset
+    max_gap_s = MAX_GAP_LENGTH_SCALES * args.sync_length_scale
+    interp_t, interp_q, interp_cov, keep = interpolate_ref_at(
+      query_t,
+      ref_ts,
+      ref_positions,
+      ref_quats,
+      window=args.sync_window,
+      length_scale_s=args.sync_length_scale,
+      max_gap_s=max_gap_s,
+    )
+    if not keep.any():
+      raise InputError(
+        "no estimate timestamp falls between reference samples at most "
+        f"{max_gap_s:g} s apart; raise --sync_length_scale if the reference "
+        "is slower than that"
       )
-      if not keep.any():
-        print(
-          "error: no estimate timestamps fall within the reference range",
-          file=sys.stderr,
-        )
-        return None
-      est_idx = np.where(keep)[0]
-      # ref_indices = -1: the interpolated reference is not a row in ref_steps.
-      match_res = MatchResult(
-        est_indices=est_idx,
-        ref_indices=np.full(est_idx.size, -1, dtype=int),
-        n_total=len(est_ts),
-        n_matched=int(est_idx.size),
-        n_dropped=int(len(est_ts) - est_idx.size),
-        gap_seconds=np.zeros(est_idx.size),
+    if not keep.all():
+      print(
+        f"note: dropped {np.count_nonzero(~keep)} of {keep.size} poses "
+        "outside the reference span or inside a reference gap longer than "
+        f"{max_gap_s:g} s",
+        file=sys.stderr,
       )
-      matched_est = [est_steps[i] for i in est_idx]
-      matched_ref_t = interp_t[est_idx]
-      matched_ref_q = interp_q[est_idx]
-      # Risk surrogate: GP predictive sigma - interpolation hits the query exactly,
-      # but the predictive variance bounds how trustworthy that hit is.
-      risks = np.sqrt(np.maximum(interp_cov[est_idx, 0, 0], 0.0))
-      return (
-        match_res,
-        matched_est,
-        matched_ref_t,
-        matched_ref_q,
-        risks,
-        interp_cov[est_idx],
-      )
+    est_idx = np.where(keep)[0]
+    # ref_indices = -1: the interpolated reference is not a row in ref_steps.
+    match_res = MatchResult(
+      est_indices=est_idx,
+      ref_indices=np.full(est_idx.size, -1, dtype=int),
+      n_total=len(est_ts),
+      n_matched=int(est_idx.size),
+      n_dropped=int(len(est_ts) - est_idx.size),
+      gap_seconds=np.zeros(est_idx.size),
+    )
+    matched_est = [est_steps[i] for i in est_idx]
+    matched_ref_t = interp_t[est_idx]
+    matched_ref_q = interp_q[est_idx]
+    # Risk surrogate: GP predictive sigma - interpolation hits the query exactly,
+    # but the predictive variance bounds how trustworthy that hit is.
+    risks = np.sqrt(np.maximum(interp_cov[est_idx, 0, 0], 0.0))
+    return (
+      match_res,
+      matched_est,
+      matched_ref_t,
+      matched_ref_q,
+      risks,
+      interp_cov[est_idx],
+    )
 
-    case SyncMode.NEAREST:
-      match_res = match_timestamps(
-        est_ts, ref_ts, args.t_max_diff, args.t_offset
-      )
-      if match_res.n_matched == 0:
-        print("error: no matched pairs", file=sys.stderr)
-        return None
-      matched_est = [est_steps[i] for i in match_res.est_indices]
-      matched_ref_t = ref_positions[match_res.ref_indices]
-      matched_ref_q = ref_quats[match_res.ref_indices]
-      risks = sync_risk(
-        est_steps,
-        ref_ts,
-        ref_positions,
-        match_res.est_indices,
-        match_res.ref_indices,
-        est_ts=est_ts,
-        t_offset=args.t_offset,
-        tangent_order=est_header.tangent_order,
-        weight_format=est_header.weight_format or WeightFormat.LINEAR,
-        weights_normalized=bool(est_header.weights_normalized),
-      )
-      return match_res, matched_est, matched_ref_t, matched_ref_q, risks, None
+  match_res = match_timestamps(est_ts, ref_ts, args.t_max_diff, args.t_offset)
+  if match_res.n_matched == 0:
+    raise InputError("no matched pairs")
+  matched_est = [est_steps[i] for i in match_res.est_indices]
+  matched_ref_t = ref_positions[match_res.ref_indices]
+  matched_ref_q = ref_quats[match_res.ref_indices]
+  risks = sync_risk(
+    est_steps,
+    ref_ts,
+    ref_positions,
+    match_res.est_indices,
+    match_res.ref_indices,
+    est_ts=est_ts,
+    t_offset=args.t_offset,
+    tangent_order=est_header.order,
+    tangent_convention=est_header.convention,
+  )
+  return match_res, matched_est, matched_ref_t, matched_ref_q, risks, None
 
 
 def _compute_scores(
-  aligned_est: list,
-  matched_ref_t: np.ndarray,
-  matched_ref_q: np.ndarray,
-  order: TangentOrder,
-  convention: TangentConvention,
-  n_samples: int,
-  alpha: float,
-  seed: int,
+  pr: "PreparedRun", n_samples: int, alpha: float, seed: int
 ) -> dict[str, ScoreSummary]:
+  order, convention = pr.est_header.order, pr.est_header.convention
   rng = np.random.default_rng(seed)
   crps_t: list[float] = []
   es: list[float] = []
   is_t: list[float] = []
   log_trans: list[float] = []
   for s, ref_t, ref_q in zip(
-    aligned_est, matched_ref_t, matched_ref_q, strict=True
+    pr.aligned_est, pr.matched_ref_t, pr.matched_ref_q, strict=True
   ):
-    crps_t.append(translation_crps(s, ref_t, order))
-    es.append(energy_score(s, ref_t, order, n_samples, rng))
+    crps_t.append(translation_crps(s, ref_t, order, convention))
+    es.append(energy_score(s, ref_t, order, n_samples, rng, convention))
 
     if isinstance(s, GaussianStep):
       ls = gaussian_log_score(s, ref_t, ref_q, order, convention)
@@ -548,7 +574,7 @@ def _compute_scores(
     if not isinstance(s, DeterministicStep):
       is_t.append(
         translation_magnitude_interval_score(
-          s, ref_t, alpha, n_samples, rng, order
+          s, ref_t, alpha, n_samples, rng, order, convention
         )
       )
 
@@ -566,19 +592,45 @@ def _compute_scores(
 
 @dataclass
 class PreparedRun:
-  """Estimate/reference pair after loading, frame checks, sync, and alignment."""
+  """Estimate/reference pair after loading, frame checks, sync, and alignment.
+
+  The per-pose fields cover the *scored* poses only: matched, carrying a usable
+  belief, and not held out for the alignment fit.
+  """
 
   est_header: SquareHeader
-  matched_est: list[Step]
   aligned_est: list[Step]
   matched_ref_t: np.ndarray
   matched_ref_q: np.ndarray
   match: MatchResult
   fit: AlignmentFit
-  order: TangentOrder
-  convention: TangentConvention
   risks: np.ndarray
   ref_cov: np.ndarray | None  # GP predictive covariance under interpolate_ref
+  fit_length_m: float  # reference path length the alignment was fitted over
+  n_held_out: int  # poses spent on the fit under --n_to_align
+  n_unusable: int  # poses dropped for having no usable belief
+
+
+def _usable_beliefs(steps: list[Step], header: SquareHeader) -> np.ndarray:
+  """Mask of the steps every score is defined for.
+
+  A Gaussian needs positive-definite translation covariance both as the raw
+  tangent block and in the world frame; an ensemble needs weights that
+  normalize.
+  """
+  gauss = [s for s in steps if isinstance(s, GaussianStep)]
+  if gauss:
+    cov = np.array([s.covariance for s in gauss])
+    ti = trans_slice(header.order)
+    cov_p = position_covariance(
+      np.array([s.translation for s in gauss]),
+      np.array([s.quat_xyzw for s in gauss]),
+      cov,
+      header.order,
+      header.convention,
+    )
+    return is_positive_definite(cov[:, ti, ti]) & is_positive_definite(cov_p)
+  return np.array([bool(np.isfinite(s.translation).all()) for s in steps])
 
 
 def _load_estimate(args: argparse.Namespace) -> tuple[SquareHeader, list[Step]]:
@@ -596,9 +648,7 @@ def _load_estimate(args: argparse.Namespace) -> tuple[SquareHeader, list[Step]]:
   if was_tum:
     suffix = ""
     if header.representation is Representation.GAUSSIAN_SE3:
-      conv = header.tangent_convention or TangentConvention.RIGHT
-      order = header.tangent_order or TangentOrder.TRANS_ROT
-      suffix = f", {conv.value}, {order.value}"
+      suffix = f", {header.convention.value}, {header.order.value}"
     print(
       f"note: bare-TUM estimate read as {header.representation.value} "
       f"(body_frame={header.body_frame!r}, pose_frame={header.pose_frame!r}, "
@@ -628,60 +678,67 @@ def _rebody(
   return replace(header, body_frame=target_body_frame), steps
 
 
-def _prepare(args: argparse.Namespace) -> PreparedRun | None:
-  """Load est+ref, check frames, sync, and align (shared by score/nees).
-
-  Prints to stderr and returns None on any input error.
-  """
-  try:
-    est_header, est_steps = _load_estimate(args)
-    ref_header, ref_steps = load_reference(
-      args.ref,
-      pose_frame=args.ref_pose_frame,
-      body_frame=args.ref_body_frame,
-    )
-  except (FormatError, OSError) as e:
-    print(f"error: {e}", file=sys.stderr)
-    return None
+def _prepare(args: argparse.Namespace) -> PreparedRun:
+  """Load est+ref, check frames, sync, and align (shared by score/nees)."""
+  est_header, est_steps = _load_estimate(args)
+  ref_header, ref_steps = load_reference(
+    args.ref,
+    pose_frame=args.ref_pose_frame,
+    body_frame=args.ref_body_frame,
+  )
 
   if est_header.pose_frame != ref_header.pose_frame:
-    print(
-      f"error: pose frames differ — estimate is {est_header.pose_frame!r}, "
+    raise InputError(
+      f"pose frames differ — estimate is {est_header.pose_frame!r}, "
       f"reference is {ref_header.pose_frame!r}. The scoring tool does "
       "not transform between outer reference frames; pre-align both "
       "trajectories into a common pose frame, or pass --ref-pose-frame "
-      "if the reference file is plain TUM and the default 'world' is wrong.",
-      file=sys.stderr,
+      "if the reference file is plain TUM and the default 'world' is wrong."
     )
-    return None
 
   if est_header.body_frame != ref_header.body_frame:
     if args.body_frame_transform is None:
-      print(
-        f"error: body frames differ — estimate is {est_header.body_frame!r}, "
+      raise InputError(
+        f"body frames differ — estimate is {est_header.body_frame!r}, "
         f"reference is {ref_header.body_frame!r}. Provide "
         "--body-frame-transform PATH with the SE(3) "
         "T_est_body__ref_body, or rewrite both trajectories in a common "
-        "frame.",
-        file=sys.stderr,
+        "frame."
       )
-      return None
     est_header, est_steps = _rebody(
       est_header, est_steps, ref_header.body_frame, args.body_frame_transform
     )
 
-  resolved = _resolve_sync(args, est_steps, ref_steps, est_header)
-  if resolved is None:
-    return None
-  match, matched_est, matched_ref_t, matched_ref_q, risks, ref_cov = resolved
+  match, matched_est, ref_t, ref_q, risks, ref_cov = _resolve_sync(
+    args, est_steps, ref_steps, est_header
+  )
 
-  align_mode = args.align or align_mode_for_gauge(est_header.gauge)
-  n_align = args.n_to_align if args.n_to_align else len(matched_est)
-  n_align = min(n_align, len(matched_est))
-  fit_t = np.array([s.translation for s in matched_est[:n_align]])
-  fit = fit_alignment(fit_t, matched_ref_t[:n_align], mode=align_mode)
+  # Before the fit: an ensemble whose weights do not normalize has no position.
+  usable = _usable_beliefs(matched_est, est_header)
+  if not usable.any():
+    raise InputError(
+      f"none of the {usable.size} matched poses has a usable belief "
+      "(positive-definite covariance, or weights that normalize)"
+    )
+  matched_est = [matched_est[i] for i in np.flatnonzero(usable)]
+  ref_t, ref_q, risks = ref_t[usable], ref_q[usable], risks[usable]
+  if ref_cov is not None:
+    ref_cov = ref_cov[usable]
 
-  aligned_est: list[Step] = [
+  n_held_out = args.n_to_align or 0
+  if args.n_to_align is not None and not 3 <= n_held_out < len(matched_est):
+    raise InputError(
+      f"--n_to_align must be at least 3 and below the {len(matched_est)} "
+      f"usable poses (got {args.n_to_align}); the remainder is what is scored"
+    )
+  n_fit = n_held_out or len(matched_est)
+  fit_ref_t = ref_t[:n_fit]
+  fit = fit_alignment(
+    np.array([s.translation for s in matched_est[:n_fit]]),
+    fit_ref_t,
+    mode=args.align or align_mode_for_gauge(est_header.gauge),
+  )
+  aligned_est = [
     propagate_step(
       s,
       fit.transform,
@@ -689,46 +746,49 @@ def _prepare(args: argparse.Namespace) -> PreparedRun | None:
       tangent_convention=est_header.tangent_convention,
       tangent_order=est_header.tangent_order,
     )
-    for s in matched_est
+    for s in matched_est[n_held_out:]
   ]
 
   return PreparedRun(
     est_header=est_header,
-    matched_est=matched_est,
     aligned_est=aligned_est,
-    matched_ref_t=matched_ref_t,
-    matched_ref_q=matched_ref_q,
+    matched_ref_t=ref_t[n_held_out:],
+    matched_ref_q=ref_q[n_held_out:],
     match=match,
     fit=fit,
-    order=est_header.tangent_order or TangentOrder.TRANS_ROT,
-    convention=est_header.tangent_convention or TangentConvention.RIGHT,
-    risks=risks,
-    ref_cov=ref_cov,
+    risks=risks[n_held_out:],
+    ref_cov=None if ref_cov is None else ref_cov[n_held_out:],
+    fit_length_m=float(
+      np.linalg.norm(np.diff(fit_ref_t, axis=0), axis=1).sum()
+    ),
+    n_held_out=n_held_out,
+    n_unusable=int(np.count_nonzero(~usable)),
   )
 
 
 def _nees(args: argparse.Namespace) -> int:
   """Three-line calibration verdict on one estimate vs a reference."""
   pr = _prepare(args)
-  if pr is None:
-    return 2
   if pr.est_header.representation is not Representation.GAUSSIAN_SE3:
-    print(
-      "error: nees needs gaussian_se3 (a published covariance); got "
+    raise InputError(
+      "nees needs gaussian_se3 (a published covariance); got "
       f"{pr.est_header.representation.value}. Use 'score' for "
-      "deterministic or ensemble trajectories.",
-      file=sys.stderr,
+      "deterministic or ensemble trajectories."
     )
-    return 2
 
   comps = translation_components(
     pr.aligned_est,
     pr.matched_ref_t,
     pr.matched_ref_q,
-    pr.order,
-    pr.convention,
+    pr.est_header.order,
+    pr.est_header.convention,
   )
-  v = nees_verdict(np.asarray([c.nees for c in comps]), dof=3, alpha=args.alpha)
+  v = nees_verdict(
+    np.asarray([c.nees for c in comps]),
+    dof=3,
+    alpha=args.alpha,
+    n_unusable=pr.n_unusable,
+  )
   if args.json:
     print(json.dumps(v.to_dict(), indent=2, default=_json_default))
   else:
@@ -738,12 +798,8 @@ def _nees(args: argparse.Namespace) -> int:
 
 def _pair(args: argparse.Namespace) -> int:
   """No-reference pairwise verdict: filter A scored against filter B."""
-  try:
-    header_a, steps_a = load_square(args.a)
-    header_b, steps_b = load_square(args.b)
-  except (FormatError, OSError) as e:
-    print(f"error: {e}", file=sys.stderr)
-    return 2
+  header_a, steps_a = load_square(args.a)
+  header_b, steps_b = load_square(args.b)
 
   if (
     header_a.body_frame != header_b.body_frame
@@ -753,20 +809,15 @@ def _pair(args: argparse.Namespace) -> int:
       header_a, steps_a, header_b.body_frame, args.body_frame_transform
     )
 
-  try:
-    res = pair_translation_nees(
-      header_a,
-      steps_a,
-      header_b,
-      steps_b,
-      t_max_diff=args.t_max_diff,
-      min_matched=args.min_matched,
-      alpha=args.alpha,
-    )
-  except PairInputError as e:
-    print(f"error: {e}", file=sys.stderr)
-    return 2
-
+  res = pair_translation_nees(
+    header_a,
+    steps_a,
+    header_b,
+    steps_b,
+    t_max_diff=args.t_max_diff,
+    min_matched=args.min_matched,
+    alpha=args.alpha,
+  )
   v = nees_verdict(res.nees, dof=3, alpha=args.alpha, anees=res.anees)
   if args.json:
     out = pair_verdict_dict(res, v, PROPRIETY_CAVEAT)
@@ -777,15 +828,17 @@ def _pair(args: argparse.Namespace) -> int:
 
 
 def _adjust_covariance(
-  args: argparse.Namespace, aligned_est: list, ref_cov
-) -> list | None:
+  args: argparse.Namespace, pr: PreparedRun
+) -> PreparedRun:
   """Apply ESS inflation and reference-covariance folding to the predictive steps.
 
-  Returns the adjusted steps, or None (after printing an error) when
-  --consume-ref-cov is requested without an interpolated reference covariance. ref_cov is
-  the isotropic GP predictive covariance, so the tangent-order of the sum is
-  immaterial; the gaussian-validity check stays on the raw predictive cov.
+  ref_cov is the GP predictive covariance on the right tangent of the reference
+  pose. It is isotropic, so tangent order and the small est/ref rotation do not
+  matter, but a left_perturbation belief lives on the other tangent and needs
+  it mapped across by the adjoint.
   """
+  aligned_est = pr.aligned_est
+  ref_cov = pr.ref_cov if args.consume_ref_cov else None
   ess_c = None
   if args.ess_inflate is not None:
     c_ts, c_val = _load_ess_cfile(args.ess_inflate)
@@ -804,15 +857,13 @@ def _adjust_covariance(
       )
 
   if args.consume_ref_cov and ref_cov is None:
-    print(
-      "error: --consume-ref-cov requires --sync=interpolate_ref (it supplies "
-      "Σ_ref as the GP predictive covariance)",
-      file=sys.stderr,
+    raise InputError(
+      "--consume-ref-cov requires --sync=interpolate_ref (it supplies "
+      "Σ_ref as the GP predictive covariance)"
     )
-    return None
 
-  if ess_c is None and not args.consume_ref_cov:
-    return aligned_est
+  if ess_c is None and ref_cov is None:
+    return pr
 
   scored_est: list = []
   for k, s in enumerate(aligned_est):
@@ -822,20 +873,17 @@ def _adjust_covariance(
     cov = s.covariance
     if ess_c is not None:  # cov *= ess_c  (ESS inflation)
       cov = ess_c[k] * cov
-    if args.consume_ref_cov:  # cov += ref_cov  (observer uncertainty)
-      cov = cov + ref_cov[k]
+    if ref_cov is not None:  # cov += ref_cov  (observer uncertainty)
+      cov_ref = ref_cov[k]
+      if pr.est_header.convention is TangentConvention.LEFT:
+        Ad = adjoint(
+          pose_matrix(pr.matched_ref_t[k], pr.matched_ref_q[k]),
+          pr.est_header.order,
+        )
+        cov_ref = Ad @ cov_ref @ Ad.T
+      cov = cov + cov_ref
     scored_est.append(replace(s, covariance=cov))
-  return scored_est
-
-
-def _emit_report(args: argparse.Namespace, rep) -> None:
-  """Write and/or print the report per --json-out / --json flags."""
-  if args.json_out is not None:
-    _write_report_json(rep, args.json_out)
-  if args.json:
-    print(json.dumps(asdict(rep), indent=2, default=_json_default))
-  else:
-    print(render_report(rep))
+  return replace(pr, aligned_est=scored_est)
 
 
 def _skip_unless_gaussian(header: SquareHeader, what: str) -> bool:
@@ -851,270 +899,134 @@ def _skip_unless_gaussian(header: SquareHeader, what: str) -> bool:
 
 
 def _score(args: argparse.Namespace) -> int:
-  pr = _prepare(args)
-  if pr is None:
-    return 2
+  # Rebinding pr means the --ess-inflate / --consume-ref-cov adjustments reach
+  # every score in the run.
+  pr = _adjust_covariance(args, _prepare(args))
   est_header = pr.est_header
-  matched_est = pr.matched_est
-  matched_ref_t = pr.matched_ref_t
-  matched_ref_q = pr.matched_ref_q
-  match, fit, risks, ref_cov = pr.match, pr.fit, pr.risks, pr.ref_cov
-  order, convention = pr.order, pr.convention
-  rpe_windows = (
-    [float(x) for x in args.rpe_window.split(",") if x.strip()]
-    if args.rpe_window
-    else None
-  )
+  order, convention = est_header.order, est_header.convention
 
   ensemble_diag = None
   if est_header.representation is Representation.ENSEMBLE_SE3:
     ensemble_diag = ensemble_diagnostics(
-      [s for s in matched_est if isinstance(s, EnsembleStep)],
-      est_header.weight_format or WeightFormat.LINEAR,
-      normalized=bool(est_header.weights_normalized),
+      [s for s in pr.aligned_est if isinstance(s, EnsembleStep)]
     )
-
-  # Everything downstream scores `scored_est`, never pr.aligned_est: the
-  # --ess-inflate / --consume-ref-cov adjustments have to reach every score
-  # in the run, or one table silently disagrees with the rest.
-  scored_est = _adjust_covariance(args, pr.aligned_est, ref_cov)
-  if scored_est is None:
-    return 2
-
-  scores = _compute_scores(
-    scored_est,
-    matched_ref_t,
-    matched_ref_q,
-    order=order,
-    convention=convention,
-    n_samples=args.n_samples,
-    alpha=args.alpha,
-    seed=args.seed,
-  )
 
   cal = None
   if est_header.representation is not Representation.DETERMINISTIC:
     cal = calibrate(
-      scored_est,
-      matched_ref_t,
-      matched_ref_q,
+      pr.aligned_est,
+      pr.matched_ref_t,
+      pr.matched_ref_q,
       tangent_order=order,
       tangent_convention=convention,
       alpha=args.alpha,
     )
 
-  traj_len = (
-    float(np.sum(np.linalg.norm(np.diff(matched_ref_t, axis=0), axis=1)))
-    if len(matched_ref_t) > 1
-    else 0.0
+  rep = build_report(
+    pr.match,
+    pr.fit,
+    est_header.gauge,
+    sync_risks=pr.risks,
+    ensemble=ensemble_diag,
+    scores=_compute_scores(
+      pr, n_samples=args.n_samples, alpha=args.alpha, seed=args.seed
+    ),
+    calibration=cal,
+    trajectory_length_m=pr.fit_length_m,
+    sync_mode=args.sync,
+    n_held_out=pr.n_held_out,
+    n_unusable=pr.n_unusable,
   )
-
-  split = None
   if args.calibration and _skip_unless_gaussian(
     est_header, "calibration split"
   ):
-    split = _calibration_split_dict(
-      args,
-      scored_est,
-      matched_ref_t,
-      matched_ref_q,
-      order,
-      convention,
-      rpe_windows,
+    rep.calibration_split = _calibration_split_dict(
+      pr, args.alpha, args.rpe_window
     )
-
-  rep = build_report(
-    match,
-    fit,
-    est_header.gauge,
-    sync_risks=risks,
-    ensemble=ensemble_diag,
-    scores=scores,
-    calibration=cal,
-    trajectory_length_m=traj_len,
-    sync_mode=args.sync,
-  )
-  rep.calibration_split = split
-  if args.calibration and len(matched_ref_t) > 2:
-    bv_windows = rpe_windows or [0.1, 1.0, 10.0]
+  if args.calibration and len(pr.aligned_est) > 2:
+    bv_windows = args.rpe_window or [0.1, 1.0, 10.0]
     rep.bias_variance = [
       r.to_dict()
-      for r in bias_variance(scored_est, matched_ref_t, windows_s=bv_windows)
+      for r in bias_variance(
+        pr.aligned_est, pr.matched_ref_t, windows_s=bv_windows
+      )
     ]
+  if args.rpe_window and _skip_unless_gaussian(est_header, "relative CRPS"):
+    rep.relative_crps = [
+      asdict(r)
+      for r in relative_translation_crps(
+        pr.aligned_est,
+        pr.matched_ref_t,
+        windows_s=args.rpe_window,
+        tangent_order=order,
+        tangent_convention=convention,
+        rng=np.random.default_rng(args.seed + 3),
+      )
+    ]
+  if args.student_t and _skip_unless_gaussian(est_header, "student-t"):
+    rep.student_t = _student_t_dict(pr, args.student_t)
   rep.recommendations = recommendations(rep)
   rep.diagnoses = diagnose(rep)
-  _emit_report(args, rep)
 
-  if rpe_windows:
-    _report_relative_crps(
-      args, scored_est, matched_ref_t, order, est_header, rpe_windows
-    )
-  if split is not None:
-    _emit_calibration_machine_lines(split)
-  if args.student_t:
-    _report_student_t(
-      args,
-      scored_est,
-      matched_ref_t,
-      matched_ref_q,
-      order,
-      convention,
-      est_header,
-    )
+  if args.json_out is not None:
+    args.json_out.write_text(_report_json(rep) + "\n")
+  print(_report_json(rep) if args.json else render_report(rep))
   return 0
 
 
-def _report_relative_crps(
-  args: argparse.Namespace,
-  scored_est: list,
-  matched_ref_t: np.ndarray,
-  order: TangentOrder,
-  est_header: SquareHeader,
-  windows: list[float],
-) -> None:
-  r"""Compute and print short-window relative translation CRPS.
-
-  Restores sensitivity to local σ calibration that absolute-pose CRPS
-  loses once the filter is overconfident (|z| ≫ 1 → CRPS → |error|).
-  Requires a Gaussian predictive; deterministic/ensemble inputs are
-  skipped with a notice.
-
-  Scores the covariance-adjusted steps, so --ess-inflate / --consume-ref-cov
-  reach this table as well as the report's.
-  """
-  if not _skip_unless_gaussian(est_header, "relative CRPS"):
-    return
-  results = relative_translation_crps(
-    scored_est,
-    matched_ref_t,
-    windows_s=windows,
-    tangent_order=order,
-    rng=np.random.default_rng(args.seed + 3),
-  )
-  print("\nRelative translation CRPS (short-window RPE-CRPS):")
-  hdr = (
-    f"  {'window_s':>9} {'n_pairs':>8} {'crps_mean_m':>13} "
-    f"{'crps_median_m':>14} {'rpe_rmse_m':>11} {'mean_z2':>9} "
-    f"{'sigma_rel_m':>12}"
-  )
-  print(hdr)
-  print("  " + "-" * (len(hdr) - 2))
-  for r in results:
-    print(
-      f"  {r.window_s:>9.3g} {r.n_pairs:>8d} {r.crps.mean:>13.6f} "
-      f"{r.crps.median:>14.6f} {r.rpe_rmse_m:>11.6f} {r.mean_z2:>9.3f} "
-      f"{r.sigma_rel_median_m:>12.6f}"
-    )
-    # machine-readable line (stable key=value form for downstream parsers)
-    print(
-      f"  RELATIVE_CRPS_TRANS window={r.window_s:g} n={r.n_pairs} "
-      f"crps_mean={r.crps.mean:.8f} crps_median={r.crps.median:.8f} "
-      f"rpe_rmse={r.rpe_rmse_m:.8f} mean_z2={r.mean_z2:.6f}"
-    )
-  if not results:
-    print("  (no valid relative-pose pairs at the requested windows)")
+def _anees_fields(res: AneesResult) -> dict:
+  d = res.to_dict()
+  d["nees_median"] = d.pop("median")
+  return d
 
 
 def _calibration_split_dict(
-  args: argparse.Namespace,
-  aligned_est: list,
-  matched_ref_t: np.ndarray,
-  matched_ref_q: np.ndarray,
-  order: TangentOrder,
-  convention: TangentConvention,
-  windows: list[float] | None,
-) -> dict | None:
+  pr: PreparedRun, alpha: float, windows: list[float] | None
+) -> dict:
   r"""Build the calibration/sharpness split dict consumed by the report + diagnose.
 
   ``-log p`` splits exactly into ``calibration = ½·NEES`` and ``sharpness =
   ½(log|Σ| + d·log2π)``; the ANEES χ² interval gives the translation
   ``optimistic|consistent|conservative`` verdict (dof-3). Returns
-  ``{"absolute": {...}, "windowed": [...]}`` or ``None`` if there are no
-  Gaussian steps. ``windowed`` is present only when ``--rpe-window`` is set.
+  ``{"absolute": {...}, "windowed": [...]}``; ``windowed`` is present only when
+  ``--rpe-window`` is set.
   """
+  order, convention = pr.est_header.order, pr.est_header.convention
   comps = translation_components(
-    aligned_est, matched_ref_t, matched_ref_q, order, convention
+    pr.aligned_est, pr.matched_ref_t, pr.matched_ref_q, order, convention
   )
-  if not comps:
-    return None
-  nees = [c.nees for c in comps]
-  calib = [c.calibration for c in comps]
-  sharp = [c.sharpness for c in comps]
-
-  def _median_finite(xs: list[float]) -> float:
-    arr = np.asarray(xs, dtype=float)
-    arr = arr[np.isfinite(arr)]
-    return float(np.median(arr)) if arr.size else float("nan")
-
-  res = anees_consistency(
-    np.asarray(nees, dtype=float), dof=3, alpha=args.alpha
-  )
-  d = res.to_dict()
-  d["nees_median"] = d.pop("median")
-  absolute: dict[str, dict] = {
-    "translation": {
-      **d,
-      "calibration_median": _median_finite(calib),
-      "sharpness_median": _median_finite(sharp),
+  res = anees_consistency(np.array([c.nees for c in comps]), dof=3, alpha=alpha)
+  split: dict = {
+    "absolute": {
+      "translation": {
+        **_anees_fields(res),
+        "calibration_median": float(np.median([c.calibration for c in comps])),
+        "sharpness_median": float(np.median([c.sharpness for c in comps])),
+      }
     }
   }
-
-  split: dict = {"absolute": absolute}
   if windows:
-    rows = relative_calibration(
-      aligned_est,
-      matched_ref_t,
-      windows_s=windows,
-      tangent_order=order,
-      alpha=args.alpha,
-    )
     split["windowed"] = [
       {
         "window_s": r.window_s,
-        "anees": r.anees.anees,
-        "nees_median": r.anees.median,
-        "dof": r.anees.dof,
-        "n": r.anees.n,
-        "lo": r.anees.lo,
-        "hi": r.anees.hi,
-        "verdict": r.anees.verdict,
+        **_anees_fields(r.anees),
         "calibration_median": r.calibration_median,
         "sharpness_median": r.sharpness_median,
         "sigma_rel_m": r.sigma_rel_median_m,
       }
-      for r in rows
+      for r in relative_calibration(
+        pr.aligned_est,
+        pr.matched_ref_t,
+        windows_s=windows,
+        tangent_order=order,
+        tangent_convention=convention,
+        alpha=alpha,
+      )
     ]
   return split
 
 
-def _emit_calibration_machine_lines(split: dict) -> None:
-  """Stable key=value lines for downstream parsers (printed after the report)."""
-  for name, s in (split.get("absolute") or {}).items():
-    print(
-      f"CALIBRATION_SPLIT slice={name} dof={s['dof']} n={s['n']} "
-      f"anees={s['anees']:.6f} nees_median={s['nees_median']:.6f} "
-      f"chi2_lo={s['lo']:.6f} chi2_hi={s['hi']:.6f} "
-      f"verdict={s['verdict']} calib_median={s['calibration_median']:.6f} "
-      f"sharp_median={s['sharpness_median']:.6f}"
-    )
-  for w in split.get("windowed") or []:
-    print(
-      f"WINDOWED_CALIBRATION window={w['window_s']:g} n={w['n']} "
-      f"anees={w['anees']:.6f} chi2_lo={w['lo']:.6f} chi2_hi={w['hi']:.6f} "
-      f"verdict={w['verdict']} calib_median={w['calibration_median']:.6f} "
-      f"sigma_rel_m={w['sigma_rel_m']:.6f}"
-    )
-
-
-def _report_student_t(
-  args: argparse.Namespace,
-  aligned_est: list,
-  matched_ref_t: np.ndarray,
-  matched_ref_q: np.ndarray,
-  order: TangentOrder,
-  convention: TangentConvention,
-  est_header: SquareHeader,
-) -> None:
+def _student_t_dict(pr: PreparedRun, nus: list[float]) -> dict:
   r"""Student-t belief-transform intervention: mean proper log-score vs ν.
 
   Re-scores the reference under a covariance-matched Student-t belief (heavier
@@ -1124,48 +1036,22 @@ def _report_student_t(
   so a finite ν* with a lower mean ⇒ the errors are heavy-tailed and a robust
   likelihood would help. Cross-filter, no filter re-run.
   """
-  if not _skip_unless_gaussian(est_header, "student-t"):
-    return
-  nus = [float(x) for x in args.student_t.split(",") if x.strip()]
   gauss, tcols = student_t_logscore_sweep(
-    aligned_est,
-    matched_ref_t,
-    matched_ref_q,
+    pr.aligned_est,
+    pr.matched_ref_t,
+    pr.matched_ref_q,
     nus,
-    tangent_order=order,
-    tangent_convention=convention,
+    tangent_order=pr.est_header.order,
+    tangent_convention=pr.est_header.convention,
   )
-
-  if not gauss:
-    print("\nstudent-t: no Gaussian steps after matching")
-    return
-
-  def _mean(xs: list[float]) -> float:
-    a = np.asarray(xs, dtype=float)
-    a = a[np.isfinite(a)]
-    return float(a.mean()) if a.size else float("nan")
-
-  g = _mean(gauss)
-  print("\nStudent-t belief transform (mean proper log-score, lower=better):")
-  print(f"  {'nu':>10} {'mean -log p':>14} {'delta vs Gauss':>16}")
-  print(f"  {'inf(Gauss)':>10} {g:>14.3f} {0.0:>16.3f}")
-  best_nu, best = None, g
-  for nu in nus:
-    t = _mean(tcols[nu])
-    print(f"  {nu:>10.1f} {t:>14.3f} {t - g:>16.3f}")
-    print(
-      f"  STUDENT_T nu={nu:g} mean_neglogp={t:.6f} delta_vs_gauss={t - g:.6f}"
-    )
-    if t < best:
-      best, best_nu = t, nu
-  if best_nu is not None:
-    print(
-      f"  -> nu*={best_nu:g} improves the proper score by {g - best:.3f} "
-      "nat/scan: errors are heavy-tailed, a robust (Student-t) likelihood "
-      "would help."
-    )
-  else:
-    print("  -> no finite nu beats Gaussian: errors are not heavy-tailed.")
+  g = float(np.mean(gauss))
+  sweep = [{"nu": nu, "mean_neglogp": float(np.mean(tcols[nu]))} for nu in nus]
+  best = min(sweep, key=lambda r: r["mean_neglogp"], default=None)
+  return {
+    "gaussian_mean_neglogp": g,
+    "sweep": sweep,
+    "best_nu": best["nu"] if best and best["mean_neglogp"] < g else None,
+  }
 
 
 if __name__ == "__main__":

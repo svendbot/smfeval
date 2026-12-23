@@ -31,7 +31,11 @@ covariance it follows a :math:`\chi^2_3` law, whose median is **2.366**. The
 
 The qualitative verdict comes from **ANEES**, the mean NEES, tested against a
 two-sided :math:`\chi^2` consistency interval to print ``optimistic`` /
-``consistent`` / ``conservative``. The mean is outlier-dominated, so a median
+``consistent`` / ``conservative``. Consecutive poses share their drift, so the
+interval is built on the effective sample size :math:`n / \tau`, with
+:math:`\tau` the autocorrelation time of the NEES series; treating the poses as
+independent would call an honest but drifting filter miscalibrated about half
+the time. The mean is outlier-dominated, so a median
 far below the ANEES points to a heavy-dynamics *tail* rather than a uniformly
 miscalibrated *bulk* — the distinction that routes the fix (a robust likelihood
 for a tail, a covariance widening for the bulk).
@@ -40,34 +44,42 @@ No-reference pairwise NEES
 --------------------------
 
 ``smfeval pair`` scores two filters against each other with no reference
-consulted. Filter A is aligned to filter B and their difference
+consulted. Filter A is aligned to filter B, over the wider
+of the two declared gauge freedoms, and their difference
 :math:`d = \hat t_A - \hat t_B` is scored under the summed covariances,
 
 .. math::
 
    \mathrm{NEES}_\mathrm{pair} = d^\top (\Sigma_A + \Sigma_B)^{-1} d,
 
-again :math:`\chi^2_3` under honest, independent beliefs. The form drops the
-cross-covariance :math:`C_{AB}`; common-mode error and an understated reference
-covariance both push the statistic *down*, so an elevated value is a **lower
-bound** on the miscalibration, never an over-statement.
+again :math:`\chi^2_3` under honest, independent beliefs. An elevated value means
+**at least one** of the filters is over-confident, not which one: an understated
+:math:`\Sigma_B` raises the statistic exactly as an understated
+:math:`\Sigma_A` does. With independent errors the pairwise :math:`k` is a
+weighted average of the two filters' own scale gaps and is therefore a **lower
+bound on the worse one**. The form drops the cross-covariance :math:`C_{AB}`;
+positively correlated (common-mode) error only lowers the statistic further,
+while negatively correlated error would break the bound.
 
 Coverage and standardised residuals
 -----------------------------------
 
 Coverage is the fraction of poses whose reference lands inside the nominal
 :math:`1-\alpha` credible ellipsoid, :math:`e^\top \Sigma_t^{-1} e \le
-\chi^2_{3,\,1-\alpha}`. Under a calibrated belief each pose is an independent
-Bernoulli trial with success probability :math:`1-\alpha`, so the hit count is
-Binomial and the report tests the realised rate with an **exact two-sided
-binomial p-value** (``coverage_p``). A small p-value with coverage *below*
+\chi^2_{3,\,1-\alpha}`. For independent poses under a calibrated belief the hit
+count is Binomial, so the report tests the realised rate with a **two-sided
+binomial p-value** (``coverage_p``) on the effective sample size (``n_eff``). A small p-value with coverage *below*
 nominal reads over-confident; below nominal but not significant usually just
 means the trajectory is short.
 
 The standardised translation z-score (mean and std of
 :math:`\lVert L^{-1} e\rVert / \sqrt{3}`, with :math:`\Sigma_t = LL^\top`) is
-reported alongside; std :math:`>1` reads over-confident, :math:`<1`
+reported alongside. It is a scaled :math:`\chi_3`, so a calibrated filter shows
+mean **0.92** and std **0.39**; larger reads over-confident, smaller
 conservative.
+
+A pose whose covariance is not positive definite has no NEES. Such poses are
+left out of every score, and the verdict says how many.
 
 .. note::
 

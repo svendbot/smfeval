@@ -63,6 +63,11 @@ def align_mode_for_gauge(gauge: Gauge) -> AlignMode:
   return _GAUGE_TO_MODE[gauge]
 
 
+def align_mode_for_pair(a: Gauge, b: Gauge) -> AlignMode:
+  """Mode relating two filters: the wider of their two gauge freedoms."""
+  return max(_GAUGE_TO_MODE[a], _GAUGE_TO_MODE[b], key=lambda m: _DOF[m])
+
+
 def fit_alignment(
   est_positions: np.ndarray, ref_positions: np.ndarray, mode: AlignMode
 ) -> AlignmentFit:
