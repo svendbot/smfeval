@@ -85,7 +85,7 @@ def _scores(*args, **kwargs) -> list[float]:
   names = ("translation_crps", "energy_score", "interval_score")
   return [
     *(rep["scores"][n]["mean"] for n in names),
-    rep["relative_crps"][0]["crps"]["mean"],
+    rep["rpe"][0]["rmse_m"],
   ]
 
 

@@ -10,7 +10,6 @@ action. It is the machine-readable form of the attribution protocol:
   ----------------------------------   --------------   -------------------------
   translation calibration optimistic   accel / scale    which sensor channel
   windowed: hot at smallest Δt         local            measurement model / sync
-  windowed: ANEES grows with Δt        accumulation     tune filter vs loop close
   sync risk excess                     competing cfdr   --sync=interpolate_ref
 
 ``diagnose(rep)`` reads only what is present on the :class:`Report`: the
@@ -32,7 +31,6 @@ class FailureMode(str, Enum):
   SYSTEMATIC_BIAS = "systematic_bias"
   TRANSLATION_OVERCONFIDENT = "translation_overconfident"
   LOCAL_OVERCONFIDENCE = "local_overconfidence"
-  HORIZON_ACCUMULATION = "horizon_accumulation"
   SYNC_RISK = "sync_risk"
   ENSEMBLE_DEGENERACY = "ensemble_degeneracy"
 
@@ -96,9 +94,6 @@ def ensemble_degeneracy_flagged(ensemble: dict | None) -> bool:
 # ANEES that exceeds the chi2 upper bound by this factor is flagged CRITICAL
 # rather than WARNING (an order of magnitude past the consistency interval).
 _CRITICAL_ANEES_FACTOR = 10.0
-# windowed ANEES must grow by at least this factor from the shortest to the
-# longest horizon to read as accumulation rather than flat local overconfidence.
-_ACCUMULATION_GROWTH_FACTOR = 2.0
 
 
 def _sev_for_anees(anees: float, hi: float) -> Severity:
@@ -169,8 +164,8 @@ def _diagnose_absolute(absolute: dict) -> list[Diagnosis]:
         recommended_actions=[
           "Suspect the accelerometer noise / scale / time-offset (the "
           "translation channel).",
-          "Check the windowed slice: hot only at long Δt → drift accumulation; "
-          "hot at 0.1 s → local measurement-model overconfidence.",
+          "Add --rpe-window 0.1: an optimistic short window means the "
+          "measurement model is over-confident locally.",
           _regime_action(trans),
         ],
       )
@@ -191,14 +186,19 @@ def _diagnose_absolute(absolute: dict) -> list[Diagnosis]:
 
 
 def _diagnose_windowed(windowed: list[dict]) -> list[Diagnosis]:
-  """Horizon attribution from the windowed (relative) calibration slices."""
+  """Local over-confidence from the shortest window.
+
+  Growth of the ANEES with the window is no evidence of drift: an honest filter
+  shows it too, because the missing cross-covariance matters less as the window
+  grows.
+  """
   out: list[Diagnosis] = []
   rows = sorted(
     (w for w in windowed if w.get("n", 1)), key=lambda w: w["window_s"]
   )
   if not rows:
     return out
-  shortest, longest = rows[0], rows[-1]
+  shortest = rows[0]
 
   if shortest["verdict"] == "optimistic":
     out.append(
@@ -219,33 +219,6 @@ def _diagnose_windowed(windowed: list[dict]) -> list[Diagnosis]:
           "Rule out the sync confounder first: re-score with "
           "--sync=interpolate_ref (if the ANEES drops, sync error explains "
           "the excess; if not, the over-confidence is real).",
-        ],
-      )
-    )
-
-  grows = (
-    longest["anees"] > _ACCUMULATION_GROWTH_FACTOR * shortest["anees"]
-    and longest["window_s"] > shortest["window_s"]
-  )
-  if grows:
-    out.append(
-      Diagnosis(
-        mode=FailureMode.HORIZON_ACCUMULATION,
-        severity=Severity.WARNING,
-        signals_triggered=[
-          f"windowed ANEES grows {shortest['anees']:.3g} "
-          f"(Δt={shortest['window_s']:g}s) → {longest['anees']:.3g} "
-          f"(Δt={longest['window_s']:g}s)"
-        ],
-        explanation=(
-          "The calibration excess grows with horizon — error accumulates "
-          "faster than the (flat) local σ admits."
-        ),
-        recommended_actions=[
-          "Accumulation that only appears at long Δt argues for loop closure "
-          "/ global correction over local filter retuning.",
-          "Cross-check the bias/variance decomposition (B1): a growing "
-          "along-track bias points at scale/time-offset.",
         ],
       )
     )

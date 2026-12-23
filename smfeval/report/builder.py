@@ -21,7 +21,7 @@ from smfeval.sync.risk import DEFAULT_SYNC_RISK_THRESHOLD
 # 3.0: the PIT/KS check was removed — calibration now carries "coverage_p"
 # (exact binomial p on the ellipsoidal hit rate) and "n_coverage" in place of
 # "ks_p_translation"; sync carries "risk_n", the pairs with a defined risk;
-# "poses", "relative_crps" and "student_t" were added at the top level.
+# "poses", "rpe" and "student_t" were added at the top level.
 REPORT_SCHEMA_VERSION = "3.0"
 
 
@@ -41,8 +41,8 @@ class Report:
   # Populated under --calibration: per-window track-frame bias/variance
   # (bias_fraction + dominant axis), read by diagnose() for systematic bias.
   bias_variance: list[dict[str, Any]] | None = None
-  # Populated under --rpe-window: one RelativeCrpsResult dict per window.
-  relative_crps: list[dict[str, Any]] | None = None
+  # Populated under --rpe-window: one RelativeErrorResult dict per window.
+  rpe: list[dict[str, Any]] | None = None
   # Populated under --student-t: Gaussian baseline, nu sweep, best nu.
   student_t: dict[str, Any] | None = None
   recommendations: list[str] = field(default_factory=list)

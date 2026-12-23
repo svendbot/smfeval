@@ -55,7 +55,7 @@ from smfeval.scoring import (
   ensemble_diagnostics,
   gaussian_log_score,
   relative_calibration,
-  relative_translation_crps,
+  relative_translation_error,
   student_t_logscore_sweep,
   summarize,
   translation_components,
@@ -270,9 +270,8 @@ def main(argv: list[str] | None = None) -> int:
     type=_float_list,
     default=None,
     help="comma-separated relative-pose windows in seconds (e.g. "
-    "'0.1,1,10') for short-window relative translation CRPS. Restores "
-    "sensitivity to local sigma calibration that absolute-pose CRPS "
-    "loses in the overconfident regime. Requires gaussian_se3 input.",
+    "'0.1,1,10') for the relative position error (RPE). With --calibration, "
+    "gaussian_se3 input also gets a one-sided NEES check per window.",
   )
   ps.add_argument(
     "--student-t",
@@ -949,16 +948,11 @@ def _score(args: argparse.Namespace) -> int:
         pr.aligned_est, pr.matched_ref_t, windows_s=bv_windows
       )
     ]
-  if args.rpe_window and _skip_unless_gaussian(est_header, "relative CRPS"):
-    rep.relative_crps = [
+  if args.rpe_window:
+    rep.rpe = [
       asdict(r)
-      for r in relative_translation_crps(
-        pr.aligned_est,
-        pr.matched_ref_t,
-        windows_s=args.rpe_window,
-        tangent_order=order,
-        tangent_convention=convention,
-        rng=np.random.default_rng(args.seed + 3),
+      for r in relative_translation_error(
+        pr.aligned_est, pr.matched_ref_t, windows_s=args.rpe_window
       )
     ]
   if args.student_t and _skip_unless_gaussian(est_header, "student-t"):

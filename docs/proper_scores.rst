@@ -37,16 +37,11 @@ relative-pose windows use the same covariance.
   so on its own it understates gross miscalibration. Read it next to NEES
   (:doc:`calibration`).
 
-Relative-pose CRPS
-------------------
-
-The same CRPS applied to short-horizon position *increments* rather than
-absolute positions (``--rpe-window``, given a list of window lengths in
-seconds). Over a short window the normalised increment error stays
-:math:`O(1)`, the regime where CRPS is most sensitive, so this recovers the
-local calibration signal that absolute CRPS loses once a filter is
-over-confident. Reported per window length, with the per-window RPE RMSE and
-mean :math:`z^2` alongside.
+There is no relative-pose CRPS. A filter publishes one marginal per pose, each
+conditioned on different data, so it states no belief about the motion between
+two poses. Using the sum of the two marginals as that belief gives the best
+score to an over-confident filter. ``--rpe-window`` reports the relative
+position error itself, and with ``--calibration`` a one-sided NEES check.
 
 Energy score
 ------------

@@ -1,54 +1,22 @@
-r"""Relative (short-window) CRPS on SE(3) translation increments.
+r"""Short-window relative errors: RPE, and a one-sided calibration check.
 
-Absolute-pose CRPS is structurally insensitive to :math:`\sigma`
-calibration in the overconfident regime that every LIO filter we have
-measured operates in: for :math:`N(\mu, \sigma^2)` against the reference
-:math:`y`, ``CRPS`` :math:`\to |y-\mu|` once :math:`|z| = |y-\mu|/\sigma
-\gg 1`, so any change in :math:`\sigma` that keeps :math:`|z| \gg 1` is
-invisible (Gneiting & Raftery 2007, closed form). With per-scan
-:math:`\sigma \approx 1.4` mm and APE :math:`\approx 286` mm we get
-:math:`z \approx 200` — deep in the linear regime.
-
-That is the wrong question for an *odometry* filter. ``\sigma_post`` is a
-**local** precision quantity, bounded by the steady-state Kalman gain;
-it is never expected to track integrated APE. The metric that matches it
-is the *relative pose error* (RPE) over a short window :math:`\Delta t`:
+The relative position error (RPE) over a window :math:`\Delta t` compares
+world-frame position increments of the aligned estimate and the reference:
 
 .. math::
 
-   \Delta\mu_\mathrm{est} = p_\mathrm{est}(t+\Delta t) - p_\mathrm{est}(t)
-   \qquad
-   \Delta\mu_\mathrm{ref}  = p_\mathrm{ref} (t+\Delta t) - p_\mathrm{ref} (t)
+   r = \bigl(p_\mathrm{ref}(t+\Delta t) - p_\mathrm{ref}(t)\bigr)
+     - \bigl(p_\mathrm{est}(t+\Delta t) - p_\mathrm{est}(t)\bigr)
 
-   \Sigma_\mathrm{rel} = \Sigma_\mathrm{pos}(t) + \Sigma_\mathrm{pos}(t+\Delta t)
+It needs no covariance. There is deliberately no relative CRPS here. A filter
+publishes one marginal per pose, each conditioned on different data, so it
+states no belief about the motion between two poses. Summing the marginals
+instead makes the best score go to an over-confident filter: with a pose-to-pose
+error correlation of 0.99, one that states a tenth of its true sigma. See
+``plans/0.6-smoothers.md`` for beliefs that can be scored this way.
 
-   \mathrm{CRPS_{rel}}(\Delta t)
-     = \frac1{|P|}\sum_{(i,j)\in P}
-       \overline{\mathrm{CRPS}\bigl(N(\Delta\mu_\mathrm{est},
-                                     \Sigma_\mathrm{rel}),
-                                    \Delta\mu_\mathrm{ref}\bigr)}
-
-(per-axis mean, mirroring :func:`translation_crps`). The increment is
-formed on the **SE(3)-aligned** estimate and is a world-frame difference, so
-:math:`\Sigma_\mathrm{pos}` is the world-frame position covariance
-(:func:`smfeval.se3.lie.position_covariance`), not the raw translation block
-of the tangent covariance.
-
-:math:`\Sigma_\mathrm{rel} = \Sigma_i + \Sigma_j` is the
-independent-errors *upper* bound — consecutive EKF posteriors are
-positively correlated through the shared map and IMU prior, but
-FAST-LIO-class filters do not publish the cross-covariance. The bound
-makes the test conservative: if relative CRPS / ``mean(z²)`` still
-indicates overconfidence under this bound, the filter is genuinely
-locally overconfident.
-
-At short :math:`\Delta t` the realised RPE is also local, so
-:math:`z = |\mathrm{RPE}|/\sigma_\mathrm{rel}` can be :math:`O(1)` —
-putting CRPS back in the *nonlinear* regime where it is sensitive to
-:math:`\sigma` calibration. Reporting several windows (e.g. 0.1, 1, 10 s)
-exposes the local-precision / drift profile as a function of horizon.
-
-See ``plans/0.4-relative-crps.md``.
+What the sum :math:`\Sigma_i + \Sigma_j` does support is a one-sided check, see
+:class:`RelativeCalibrationResult`.
 """
 
 from collections.abc import Sequence
@@ -58,28 +26,24 @@ from typing import cast
 import numpy as np
 
 from smfeval.format import TangentConvention, TangentOrder
-from smfeval.scoring.crps import _gaussian_crps
 from smfeval.scoring.logscore import (
   AneesResult,
   anees_consistency,
   batched_score_components,
 )
-from smfeval.scoring.summary import ScoreSummary, summarize
 from smfeval.se3.lie import position_covariance
 from smfeval.steps import GaussianStep, Step
 from smfeval.sync.match import nearest_indices
 
 
 @dataclass
-class RelativeCrpsResult:
-  r"""Relative translation CRPS at one window :math:`\Delta t`."""
+class RelativeErrorResult:
+  r"""Relative position error at one window :math:`\Delta t`."""
 
   window_s: float
   n_pairs: int
-  crps: ScoreSummary
-  mean_z2: float
-  sigma_rel_median_m: float
-  rpe_rmse_m: float
+  rmse_m: float
+  median_m: float
 
 
 def _default_tolerance(ts: np.ndarray, tolerance_s: float | None) -> float:
@@ -95,12 +59,11 @@ def _gaussian_series(
   ref_translations: np.ndarray,
   tangent_order: TangentOrder,
   tangent_convention: TangentConvention,
-  caller: str,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-  """Stage the (ts, mu, world-frame cov, ref) arrays the windowed metrics use."""
+  """Stage the (ts, mu, world-frame cov, ref) arrays the windowed check uses."""
   if not all(isinstance(s, GaussianStep) for s in steps):
     raise TypeError(
-      f"{caller} requires GaussianStep inputs "
+      "relative_calibration requires GaussianStep inputs "
       "(a published position covariance); got a non-Gaussian step"
     )
   steps = cast("Sequence[GaussianStep]", steps)
@@ -178,10 +141,7 @@ def relative_calibration(
 ) -> list[RelativeCalibrationResult]:
   r"""Windowed translation calibration term (dof-3 NEES + ANEES χ² verdict).
 
-  The calibration-component analogue of :func:`relative_translation_crps`:
-  where the latter saturates to :math:`|\mathrm{RPE}|` in the overconfident
-  regime, the NEES stays graded. One result per window (skipping windows with
-  no valid pairs). See :class:`RelativeCalibrationResult` for the one-sided
+  One result per window (skipping windows with no valid pairs). See :class:`RelativeCalibrationResult` for the one-sided
   caveat from the iid :math:`\Sigma_\mathrm{rel}` bound.
   """
   ts, mu, cov_p, ref = _gaussian_series(
@@ -189,7 +149,6 @@ def relative_calibration(
     ref_translations,
     tangent_order,
     tangent_convention,
-    "relative_calibration",
   )
   tol = _default_tolerance(ts, tolerance_s)
 
@@ -221,65 +180,37 @@ def relative_calibration(
   return results
 
 
-def relative_translation_crps(
+def relative_translation_error(
   steps: Sequence[Step],
   ref_translations: np.ndarray,
   *,
   windows_s: list[float],
-  tangent_order: TangentOrder = TangentOrder.TRANS_ROT,
   tolerance_s: float | None = None,
-  tangent_convention: TangentConvention = TangentConvention.RIGHT,
-  rng: np.random.Generator | None = None,
-) -> list[RelativeCrpsResult]:
-  r"""Short-window relative translation CRPS at each window in ``windows_s``.
+) -> list[RelativeErrorResult]:
+  """Relative position error per window, skipping windows with no pairs.
 
-  Args:
-    steps: SE(3)-aligned estimate steps. Must be :class:`GaussianStep` —
-      the relative metric needs a published position covariance.
-    ref_translations: Matched reference translations, element-aligned
-      with ``steps``.
-    windows_s: Relative-pose windows :math:`\Delta t` in seconds.
-    tangent_order: Tangent block order of the step covariances.
-    tangent_convention: Perturbation convention of the step covariances.
-    rng: Generator for the bootstrap CI on the per-pair CRPS series.
-    tolerance_s: Max allowed deviation of a realised pair gap from the
-      requested window. Defaults to half the median sampling period.
-
-  Returns:
-    One :class:`RelativeCrpsResult` per window (skipping windows with no
-    valid pairs).
+  ``steps`` are the aligned estimate, of any representation. ``tolerance_s``
+  bounds how far a realised gap may be from the window; it defaults to half the
+  median sampling period.
   """
-  ts, mu, cov_p, ref = _gaussian_series(
-    steps,
-    ref_translations,
-    tangent_order,
-    tangent_convention,
-    "relative_translation_crps",
+  ts = np.array([s.timestamp for s in steps], dtype=float)
+  err = np.asarray(ref_translations, dtype=float) - np.array(
+    [s.translation for s in steps], dtype=float
   )
-  var = np.diagonal(cov_p, axis1=1, axis2=2)  # per-axis variances (n, 3)
   tol = _default_tolerance(ts, tolerance_s)
 
-  results: list[RelativeCrpsResult] = []
+  results: list[RelativeErrorResult] = []
   for w in windows_s:
     i, j = _window_pairs(ts, w, tol)
     if i.size == 0:
       continue
-    de = mu[j] - mu[i]  # predicted relative translation (aligned frame)
-    dg = ref[j] - ref[i]  # realised relative translation
-    sigma = np.sqrt(var[i] + var[j])  # (M, 3) per-axis iid bound
-    crps_axis = _gaussian_crps(de, sigma, dg)  # (M, 3)
-    per_pair = crps_axis.mean(axis=1)  # mean over the 3 axes
-    z2 = float((((dg - de) / sigma) ** 2).mean())
-    sigma_rel = np.sqrt((sigma**2).sum(axis=1))  # L2 norm of sigma per pair
-    rpe = np.linalg.norm(dg - de, axis=1)
+    rpe = np.linalg.norm(err[j] - err[i], axis=1)
     results.append(
-      RelativeCrpsResult(
+      RelativeErrorResult(
         window_s=float(w),
         n_pairs=int(i.size),
-        crps=summarize(per_pair, rng=rng),
-        mean_z2=z2,
-        sigma_rel_median_m=float(np.median(sigma_rel)),
-        rpe_rmse_m=float(np.sqrt((rpe**2).mean())),
+        rmse_m=float(np.sqrt((rpe**2).mean())),
+        median_m=float(np.median(rpe)),
       )
     )
   return results

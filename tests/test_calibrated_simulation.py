@@ -21,7 +21,6 @@ from smfeval.scoring import (
   calibrate,
   energy_score,
   relative_calibration,
-  relative_translation_crps,
   translation_crps,
 )
 from smfeval.scoring.pairwise import pair_translation_nees
@@ -76,10 +75,6 @@ def test_windowed_calibration_is_heading_invariant(convention, yaw):
   )[0]
   assert cal.anees.anees == pytest.approx(3.0, abs=0.25)
   assert cal.anees.verdict == "consistent"
-  crps = relative_translation_crps(
-    steps, ref, windows_s=[0.1], tangent_convention=convention
-  )[0]
-  assert crps.mean_z2 == pytest.approx(1.0, abs=0.1)
 
 
 @pytest.mark.parametrize("score", [translation_crps, energy_score])

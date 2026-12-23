@@ -42,8 +42,8 @@ def render_report(rep: Report) -> str:
     out.append(_render_diagnoses(rep))
   out.append(_render_recommendations(rep))
   # Tables with key=value lines for downstream parsers go after the prose.
-  if rep.relative_crps is not None:
-    out.append(_render_relative_crps(rep.relative_crps))
+  if rep.rpe is not None:
+    out.append(_render_rpe(rep.rpe))
   if rep.calibration_split:
     out.append(_calibration_machine_lines(rep.calibration_split))
   if rep.student_t is not None:
@@ -249,29 +249,21 @@ def _render_calibration_split(rep: Report) -> str:
   return "\n".join(lines)
 
 
-def _render_relative_crps(rows: list[dict]) -> str:
-  """Short-window relative translation CRPS table, plus key=value lines."""
-  out: list[str] = []
-  out.append("\nRelative translation CRPS (short-window RPE-CRPS):")
-  hdr = (
-    f"  {'window_s':>9} {'n_pairs':>8} {'crps_mean_m':>13} "
-    f"{'crps_median_m':>14} {'rpe_rmse_m':>11} {'mean_z2':>9} "
-    f"{'sigma_rel_m':>12}"
-  )
+def _render_rpe(rows: list[dict]) -> str:
+  """Relative position error table, plus key=value lines."""
+  out = ["\nRelative position error (RPE):"]
+  hdr = f"  {'window_s':>9} {'n_pairs':>8} {'rmse_m':>11} {'median_m':>11}"
   out.append(hdr)
   out.append("  " + "-" * (len(hdr) - 2))
   for r in rows:
-    crps = r["crps"]
     out.append(
-      f"  {r['window_s']:>9.3g} {r['n_pairs']:>8d} {crps['mean']:>13.6f} "
-      f"{crps['median']:>14.6f} {r['rpe_rmse_m']:>11.6f} {r['mean_z2']:>9.3f} "
-      f"{r['sigma_rel_median_m']:>12.6f}"
+      f"  {r['window_s']:>9.3g} {r['n_pairs']:>8d} {r['rmse_m']:>11.6f} "
+      f"{r['median_m']:>11.6f}"
     )
     # machine-readable line (stable key=value form for downstream parsers)
     out.append(
-      f"  RELATIVE_CRPS_TRANS window={r['window_s']:g} n={r['n_pairs']} "
-      f"crps_mean={crps['mean']:.8f} crps_median={crps['median']:.8f} "
-      f"rpe_rmse={r['rpe_rmse_m']:.8f} mean_z2={r['mean_z2']:.6f}"
+      f"  RPE_TRANS window={r['window_s']:g} n={r['n_pairs']} "
+      f"rmse={r['rmse_m']:.8f} median={r['median_m']:.8f}"
     )
   if not rows:
     out.append("  (no valid relative-pose pairs at the requested windows)")

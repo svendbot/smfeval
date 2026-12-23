@@ -1,7 +1,11 @@
 """A3: each FailureMode fires on a crafted Report, and not otherwise."""
 
+import numpy as np
+
 from smfeval.report.builder import Report
 from smfeval.report.diagnostics import FailureMode, Severity, diagnose
+from smfeval.scoring import relative_calibration
+from tests._factories import ar1, gauss_step
 
 
 def _slice(
@@ -138,84 +142,18 @@ def test_local_overconfidence_from_windowed():
   assert FailureMode.LOCAL_OVERCONFIDENCE in _modes(rep)
 
 
-def test_horizon_accumulation_when_anees_grows():
-  rep = Report(
-    calibration_split={
-      "absolute": {
-        "joint": _slice("consistent", 6.0, dof=6),
-        "translation": _slice("consistent", 3.0),
-        "rotation": _slice("consistent", 3.0),
-      },
-      "windowed": [
-        {
-          "window_s": 0.1,
-          "anees": 1900.0,
-          "dof": 3,
-          "n": 2800,
-          "lo": 2.9,
-          "hi": 3.1,
-          "verdict": "optimistic",
-          "calibration_median": 390.0,
-          "sharpness_median": -14.0,
-          "sigma_rel_m": 0.009,
-        },
-        {
-          "window_s": 10.0,
-          "anees": 13000.0,
-          "dof": 3,
-          "n": 2700,
-          "lo": 2.9,
-          "hi": 3.1,
-          "verdict": "optimistic",
-          "calibration_median": 3500.0,
-          "sharpness_median": -25.0,
-          "sigma_rel_m": 0.009,
-        },
-      ],
-    }
-  )
-  modes = _modes(rep)
-  assert FailureMode.HORIZON_ACCUMULATION in modes
-  assert FailureMode.LOCAL_OVERCONFIDENCE in modes  # both fire
+def test_an_honest_filter_gets_no_windowed_diagnosis():
+  """Its windowed ANEES grows with the window, from 0.3 to about 2.5.
 
-
-def test_no_accumulation_when_flat():
-  rep = Report(
-    calibration_split={
-      "absolute": {
-        "joint": _slice("consistent", 6.0, dof=6),
-        "translation": _slice("consistent", 3.0),
-        "rotation": _slice("consistent", 3.0),
-      },
-      "windowed": [
-        {
-          "window_s": 0.1,
-          "anees": 1900.0,
-          "dof": 3,
-          "n": 2800,
-          "lo": 2.9,
-          "hi": 3.1,
-          "verdict": "optimistic",
-          "calibration_median": 390.0,
-          "sharpness_median": -14.0,
-          "sigma_rel_m": 0.009,
-        },
-        {
-          "window_s": 10.0,
-          "anees": 2100.0,
-          "dof": 3,
-          "n": 2700,
-          "lo": 2.9,
-          "hi": 3.1,
-          "verdict": "optimistic",
-          "calibration_median": 420.0,
-          "sharpness_median": -14.0,
-          "sigma_rel_m": 0.009,
-        },
-      ],
-    }
-  )
-  assert FailureMode.HORIZON_ACCUMULATION not in _modes(rep)
+  That growth used to be diagnosed as accumulating error, every time.
+  """
+  n = 1000
+  err = ar1(np.random.default_rng(0), n, 0.9, (3,))
+  steps = [gauss_step(0.1 * k, np.zeros(3), 1.0) for k in range(n)]
+  res = relative_calibration(steps, err, windows_s=[0.1, 10.0])
+  assert res[1].anees.anees > 5 * res[0].anees.anees
+  rows = [{"window_s": r.window_s, **r.anees.to_dict()} for r in res]
+  assert diagnose(Report(calibration_split={"windowed": rows})) == []
 
 
 def test_sync_risk_fires_only_for_nearest():

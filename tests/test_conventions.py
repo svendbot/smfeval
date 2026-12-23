@@ -259,7 +259,9 @@ def test_score_does_not_depend_on_how_the_belief_is_written(
 ):
   def scores(form) -> list[float]:
     files = _case(tmp_path, *form, gauge=Gauge.SIM3, scale=0.5, n=300)
-    rep = _json(capsys, "score", *files, "--rpe-window", "1", *flags)
+    rep = _json(
+      capsys, "score", *files, "--calibration", "--rpe-window", "1", *flags
+    )
     names = (
       "translation_crps",
       "energy_score",
@@ -268,8 +270,8 @@ def test_score_does_not_depend_on_how_the_belief_is_written(
     )
     return [
       *(rep["scores"][n]["mean"] for n in names),
-      rep["relative_crps"][0]["crps"]["mean"],
-      rep["relative_crps"][0]["mean_z2"],
+      rep["calibration_split"]["windowed"][0]["anees"],
+      rep["rpe"][0]["rmse_m"],
       rep["calibration"]["coverage"],
     ]
 

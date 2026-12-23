@@ -174,8 +174,8 @@ Recommendations
 - translation proper scoring rules (CRPS, energy score, Gaussian log score with
   its exact calibration/sharpness split, interval score), each with a
   stationary-bootstrap confidence interval;
-- ellipsoidal coverage with a binomial test on the effective sample size, and windowed relative-pose calibration
-  (`--rpe-window`);
+- ellipsoidal coverage with a binomial test on the effective sample size, and relative position error with a one-sided calibration
+  check (`--rpe-window`, `--calibration`);
 - track-frame bias/variance attribution;
 - structured failure-mode diagnoses with recommended actions.
 

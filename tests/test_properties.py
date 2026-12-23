@@ -25,7 +25,7 @@ from smfeval.scoring.logscore import (
   gaussian_log_score_components,
   student_t_neg_log_density,
 )
-from smfeval.scoring.relative import _window_pairs, relative_translation_crps
+from smfeval.scoring.relative import _window_pairs, relative_calibration
 from smfeval.scoring.summary import summarize
 from smfeval.se3.lie import homogeneous, se3_exp
 from smfeval.se3.quat import rot_to_quat_xyzw
@@ -224,7 +224,7 @@ def test_summarize_bounds(vals):
   assert s.min - eps <= s.ci_low and s.ci_high <= s.max + eps
 
 
-# P10 — relative mean(z^2) scales exactly as 1/c -----------------------------
+# P10 — windowed ANEES scales exactly as 1/c ---------------------------------
 
 
 @given(
@@ -232,7 +232,7 @@ def test_summarize_bounds(vals):
   cov=spd6(scale_lo=1e-2, scale_hi=1.0),
   c=_floats(0.25, 16.0),
 )
-def test_relative_mean_z2_scales_inverse_with_covariance(traj, cov, c):
+def test_windowed_anees_scales_inverse_with_covariance(traj, cov, c):
   ts, ref, est = traj
   q = np.array([0.0, 0.0, 0.0, 1.0])
   steps = [
@@ -243,11 +243,9 @@ def test_relative_mean_z2_scales_inverse_with_covariance(traj, cov, c):
     GaussianStep(timestamp=t, translation=p, quat_xyzw=q, covariance=c * cov)
     for t, p in zip(ts, est, strict=True)
   ]
-  rng = np.random.default_rng(0)
-  base = relative_translation_crps(steps, ref, windows_s=[0.1], rng=rng)
-  got = relative_translation_crps(scaled, ref, windows_s=[0.1], rng=rng)
-  assert len(base) == len(got) == 1
-  assert np.isclose(got[0].mean_z2, base[0].mean_z2 / c, rtol=1e-9)
+  (base,) = relative_calibration(steps, ref, windows_s=[0.1])
+  (got,) = relative_calibration(scaled, ref, windows_s=[0.1])
+  assert np.isclose(got.anees.anees, base.anees.anees / c, rtol=1e-9)
 
 
 # P11 — Student-t converges to the Gaussian as nu -> inf ---------------------

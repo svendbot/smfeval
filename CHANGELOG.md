@@ -90,13 +90,20 @@
   `coverage_p` (exact two-sided binomial test of the ellipsoidal hit rate
   against the nominal level) and `n_coverage` in place of `ks_p_translation`;
   `calibrate()` no longer takes `n_samples` or `rng`.
+- Relative CRPS: `relative_translation_crps`, and its table under
+  `--rpe-window`. A filter states no belief about the motion between two poses,
+  and the sum of the marginals used in its place rewarded over-confidence.
+  `--rpe-window` now prints the relative position error, for every
+  representation, and with `--calibration` still runs the one-sided NEES check.
+- The `horizon_accumulation` diagnosis. It fired on every simulated honest
+  filter, because the ANEES of summed marginals grows with the window anyway.
 
 ### Changed
 
 - Report schema version 2.0 -> 3.0: `calibration.ks_p_translation` removed,
   `calibration.coverage_p` / `calibration.n_coverage` added, and `sync.risk_n`
   (pairs with a defined sync risk) added. Also new: top-level `poses`,
-  `relative_crps`, and `student_t`, and `n_eff` beside every significance test. Sync-risk excess fractions are now
+  `rpe`, and `student_t`, and `n_eff` beside every significance test. Sync-risk excess fractions are now
   reported over `risk_n` rather than `n_matched`.
 - The `nees` / `pair` verdict dict gains `scale_direction` ("too tight" /
   "too loose" / "undefined"), derived from k rather than from the ANEES word so

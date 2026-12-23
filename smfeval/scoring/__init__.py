@@ -37,9 +37,9 @@ from smfeval.scoring.pairwise import (
 )
 from smfeval.scoring.relative import (
   RelativeCalibrationResult,
-  RelativeCrpsResult,
+  RelativeErrorResult,
   relative_calibration,
-  relative_translation_crps,
+  relative_translation_error,
 )
 from smfeval.scoring.summary import (
   ScoreSummary,
@@ -68,7 +68,7 @@ __all__ = [
   "PairInputError",
   "PairResult",
   "RelativeCalibrationResult",
-  "RelativeCrpsResult",
+  "RelativeErrorResult",
   "ScoreComponents",
   "ScoreSummary",
   "anees_consistency",
@@ -76,7 +76,7 @@ __all__ = [
   "bias_variance",
   "calibrate",
   "relative_calibration",
-  "relative_translation_crps",
+  "relative_translation_error",
   "energy_score",
   "ensemble_diagnostics",
   "gaussian_log_score",

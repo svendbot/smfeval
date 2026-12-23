@@ -84,7 +84,7 @@
   "calibration": {},
   "calibration_split": null,
   "bias_variance": null,
-  "relative_crps": null,
+  "rpe": null,
   "student_t": null,
   "recommendations": [],
   "diagnoses": []

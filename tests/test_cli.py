@@ -275,46 +275,41 @@ def test_ess_inflate_scales_anees(
   assert np.isclose(a_ess, a_base / 4.0, rtol=0.02)
 
 
-def _relative_crps_z2(out: str) -> list[float]:
-  """mean_z2 from each machine-readable RELATIVE_CRPS_TRANS line."""
-  return [
-    float(next(t.split("=")[1] for t in ln.split() if t.startswith("mean_z2=")))
-    for ln in out.splitlines()
-    if "RELATIVE_CRPS_TRANS" in ln
-  ]
-
-
-def test_ess_inflate_reaches_the_relative_crps_table(
+def test_ess_inflate_reaches_the_windowed_check(
   tmp_path: Path, capsys: pytest.CaptureFixture
 ):
   """The covariance interventions must reach every score in the run.
 
-  Sigma -> c*Sigma scales sigma_rel by sqrt(c), so mean_z2 -> mean_z2/c
-  exactly. The relative-CRPS table used to be computed on the unadjusted
-  steps, so it sat in the same report as a windowed calibration that *had*
-  been adjusted, with nothing marking the difference.
+  Sigma -> c*Sigma divides the windowed ANEES by exactly c.
   """
   est_path, ref_path = _write_calibration_case(tmp_path, scale=3.0)
   cfile = tmp_path / "cfile.txt"
   cfile.write_text("# t c\n0 4.0\n30 4.0\n")  # constant c=4 over the range
-  base = [
-    "score",
-    str(est_path),
-    str(ref_path),
-    "--align",
-    "none",
-    "--rpe-window",
-    "1.0",
-  ]
-  rc = main(base)
-  z2_base = _relative_crps_z2(capsys.readouterr().out)
-  assert rc == 0
-  assert z2_base, "no RELATIVE_CRPS_TRANS lines to compare"
+  argv = ["score", str(est_path), str(ref_path), "--align", "none", "--json"]
+  argv += ["--calibration", "--rpe-window", "1.0"]
 
-  rc = main(base + ["--ess-inflate", str(cfile)])
-  z2_ess = _relative_crps_z2(capsys.readouterr().out)
-  assert rc == 0
-  assert np.allclose(z2_ess, np.array(z2_base) / 4.0, rtol=1e-6)
+  def windowed_anees(*flags: str) -> float:
+    assert main([*argv, *flags]) == 0
+    rep = json.loads(capsys.readouterr().out)
+    return rep["calibration_split"]["windowed"][0]["anees"]
+
+  base = windowed_anees()
+  got = windowed_anees("--ess-inflate", str(cfile))
+  assert np.isclose(got, base / 4.0, rtol=1e-6)
+
+
+def test_rpe_needs_no_covariance(tmp_path, capsys):
+  est, ref = _write_calibration_case(tmp_path, scale=1.0)
+  poses = [ln.split()[:8] for ln in est.read_text().splitlines()]
+  bare = tmp_path / "bare.tum"
+  bare.write_text(
+    "\n".join(" ".join(p) for p in poses if not p[0].startswith("#")) + "\n"
+  )
+  argv = ["score", str(bare), str(ref), "--est-body-frame", "imu"]
+  assert main([*argv, "--rpe-window", "0.1"]) == 0
+  out = capsys.readouterr().out
+  assert "RPE_TRANS window=0.1" in out
+  assert "CRPS_TRANS" not in out
 
 
 def test_score_no_matches(tmp_path: Path, capsys: pytest.CaptureFixture):
@@ -716,7 +711,7 @@ def test_json_stdout_is_one_document_with_every_optional_section(
   flags = ["--calibration", "--rpe-window", "0.1,1", "--student-t", "3,30"]
   assert main(["score", str(est), str(ref), "--json", *flags]) == 0
   rep = json.loads(capsys.readouterr().out)
-  assert [r["window_s"] for r in rep["relative_crps"]] == [0.1, 1.0]
+  assert [r["window_s"] for r in rep["rpe"]] == [0.1, 1.0]
   assert [r["nu"] for r in rep["student_t"]["sweep"]] == [3.0, 30.0]
 
 

@@ -120,7 +120,7 @@
   },
   "calibration_split": null,
   "bias_variance": null,
-  "relative_crps": null,
+  "rpe": null,
   "student_t": null,
   "recommendations": [
     "32.7% of pairs have sync risk > 0.3; consider cross-checking with --sync=interpolate_ref to confirm calibration findings.",

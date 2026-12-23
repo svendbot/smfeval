@@ -14,7 +14,7 @@
     "calibration",
     "calibration_split",
     "bias_variance",
-    "relative_crps",
+    "rpe",
     "student_t",
     "recommendations",
     "diagnoses"
@@ -59,10 +59,10 @@
       "items": {"type": "object"},
       "description": "Per-window track-frame bias/variance (under --calibration), else null."
     },
-    "relative_crps": {
+    "rpe": {
       "type": ["array", "null"],
       "items": {"type": "object"},
-      "description": "Relative translation CRPS per window (under --rpe-window), else null."
+      "description": "Relative position error per window (under --rpe-window), else null."
     },
     "student_t": {
       "type": ["object", "null"],
