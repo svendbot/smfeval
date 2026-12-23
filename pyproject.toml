@@ -72,8 +72,10 @@ venv = ".venv"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# CI runs the slow ones in a step of their own: pytest -m slow
+addopts = "-m 'not slow'"
 markers = [
-    "slow: long-running tests (deselect with -m 'not slow')",
+    "slow: long-running simulations (run with -m slow)",
 ]
 
 [tool.ruff]

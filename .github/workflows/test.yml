@@ -32,6 +32,9 @@ jobs:
         run: uv run pytest -q
         env:
           HYPOTHESIS_PROFILE: ci
+      - name: Run slow simulations
+        if: matrix.python-version == '3.12'
+        run: uv run pytest -q -m slow
 
   lint:
     name: ruff

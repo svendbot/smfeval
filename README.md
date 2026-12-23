@@ -219,6 +219,7 @@ pinned `ruff` and `pyright`:
 
 ```sh
 uv run pytest                             # 3.10 and 3.12 in CI
+uv run pytest -m slow                     # false-alarm simulations, 3.12 in CI
 ruff check smfeval tests scripts
 ruff format --check smfeval tests scripts
 make typecheck                            # pyright
