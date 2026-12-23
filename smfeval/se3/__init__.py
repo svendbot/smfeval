@@ -1,5 +1,6 @@
 from smfeval.se3.lie import (
   adjoint,
+  body_position_covariance,
   homogeneous,
   invert,
   is_positive_definite,
@@ -18,6 +19,7 @@ from smfeval.se3.quat import quat_xyzw_to_rot, rot_to_quat_xyzw
 
 __all__ = [
   "adjoint",
+  "body_position_covariance",
   "homogeneous",
   "invert",
   "is_positive_definite",

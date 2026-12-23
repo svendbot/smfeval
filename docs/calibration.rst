@@ -35,7 +35,9 @@ two-sided :math:`\chi^2` consistency interval to print ``optimistic`` /
 interval is built on the effective sample size :math:`n / \tau`, with
 :math:`\tau` the autocorrelation time of the NEES series; treating the poses as
 independent would call an honest but drifting filter miscalibrated about half
-the time. The mean is outlier-dominated, so a median
+the time. Overlapping relative windows also share poses, which
+:math:`\tau` accounts for at the lag where one window ends and another starts.
+The mean is outlier-dominated, so a median
 far below the ANEES points to a heavy-dynamics *tail* rather than a uniformly
 miscalibrated *bulk* — the distinction that routes the fix (a robust likelihood
 for a tail, a covariance widening for the bulk).
@@ -83,13 +85,11 @@ left out of every score, and the verdict says how many.
 
 .. note::
 
-   Coverage and the log score are computed on the residual in the
-   perturbation convention the header declares — :math:`\log(T_\mathrm{est}^{-1}
-   T_\mathrm{ref})` for ``right_perturbation``, :math:`\log(T_\mathrm{ref}
-   T_\mathrm{est}^{-1})` for ``left_perturbation``. A covariance is the
-   covariance *of a perturbation*, so scoring the wrong one against it inflates
-   the NEES by the adjoint mismatch and reads as over-confidence in a filter
-   that is honest.
+   NEES, coverage, and the log score use the body-frame residual
+   :math:`\log(T_\mathrm{est}^{-1} T_\mathrm{ref})`. A ``left_perturbation``
+   covariance is first mapped to that tangent by the adjoint, which describes
+   the same belief exactly, so the result depends neither on the convention a
+   filter publishes in nor on where the world origin lies.
 
 Ensemble diagnostics
 --------------------

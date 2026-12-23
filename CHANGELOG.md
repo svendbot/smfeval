@@ -22,6 +22,15 @@
 - Aligning a `left_perturbation` belief over `sim3` scaled its lever-arm term
   as well as its translation block. An honest filter read as ANEES 8.7 at
   scale 0.5 and 1.6 at scale 2, instead of 3.
+- NEES, coverage, the log score, and `pair` give a `left_perturbation` belief
+  the same score as the same belief written as `right_perturbation`. They used
+  the raw left block, which grows with the distance to the world origin: an
+  honest filter in map coordinates read as ANEES 40 instead of 3 after
+  alignment. Scores of `right_perturbation` files do not change.
+- Relative windows (`--rpe-window`) longer than five poses count the overlap
+  between windows in `n_eff`. An honest filter was called miscalibrated 12% of
+  the time at alpha = 0.05. The ANEES does not change, only its interval and
+  verdict.
 - Non-finite poses, zero-norm quaternions, and an `ensemble_se3` reference are
   reported as errors, not tracebacks.
 - `score` works on `ensemble_se3` files. It raised `AttributeError` on every

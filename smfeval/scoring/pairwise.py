@@ -151,8 +151,6 @@ def pair_translation_nees(
 
   order_a = header_a.order
   order_b = header_b.order
-  # Both headers declare the same convention (checked above); the residual
-  # must be the perturbation those covariances are the covariance of.
   convention = header_a.convention
 
   ts_a = np.array([s.timestamp for s in steps_a])
@@ -182,7 +180,7 @@ def pair_translation_nees(
     for s in a
   ]
 
-  ti_a, ti_b = trans_slice(order_a), trans_slice(order_b)
+  ti_a = trans_slice(order_a)
   n = len(a)
   d = np.full((n, 3), np.nan)
   cov = np.full((n, 3, 3), np.nan)
@@ -195,10 +193,14 @@ def pair_translation_nees(
       sb.translation,
       sb.quat_xyzw,
       order_a,
-      convention,
     )
     d[k] = xi[ti_a]
-    blocks = np.stack([sa.covariance[ti_a, ti_a], sb.covariance[ti_b, ti_b]])
+    blocks = np.stack(
+      [
+        sa.body_position_covariance(order_a, convention),
+        sb.body_position_covariance(order_b, convention),
+      ]
+    )
     # Checked per filter: an indefinite block can hide in a valid sum.
     if is_positive_definite(blocks).all():
       cov[k] = blocks.sum(axis=0)

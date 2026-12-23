@@ -67,7 +67,8 @@ def gaussian_log_score(
 
   The marginal density is the joint with the rotation block integrated
   out, which for a Gaussian is the translation sub-vector under the
-  matching sub-covariance.
+  matching sub-covariance. A ``left_perturbation`` covariance is first
+  mapped to the right tangent, so both conventions give the same score.
   """
   dec = gaussian_log_score_components(
     step, ref_translation, ref_quat_xyzw, tangent_order, tangent_convention
@@ -155,11 +156,12 @@ def gaussian_log_score_components(
     ref_translation,
     ref_quat_xyzw,
     tangent_order,
-    tangent_convention,
   )
-  t_idx = trans_slice(tangent_order)
   return DecomposedLogScore(
-    translation=_score_components(xi[t_idx], step.covariance[t_idx, t_idx]),
+    translation=_score_components(
+      xi[trans_slice(tangent_order)],
+      step.body_position_covariance(tangent_order, tangent_convention),
+    ),
   )
 
 
@@ -267,9 +269,8 @@ def student_t_logscore_sweep(
         ref_t,
         ref_q,
         tangent_order,
-        tangent_convention,
       )[ti],
-      s.covariance[ti, ti],
+      s.body_position_covariance(tangent_order, tangent_convention),
     )
     for s, ref_t, ref_q in zip(steps, ref_translations, ref_quats, strict=True)
     if isinstance(s, GaussianStep)
@@ -315,9 +316,13 @@ class AneesResult:
 
 
 def anees_consistency(
-  nees_values: np.ndarray, dof: int, alpha: float = 0.05
+  nees_values: np.ndarray, dof: int, alpha: float = 0.05, overlap: int = 0
 ) -> AneesResult:
-  r"""Two-sided χ² consistency verdict for a sequence of per-step NEES values."""
+  r"""Two-sided χ² consistency verdict for a sequence of per-step NEES values.
+
+  ``overlap`` is the lag at which values share a pose, for overlapping windows
+  (see :func:`smfeval.scoring.summary.autocorrelation_time`).
+  """
   vals = np.asarray(nees_values, dtype=float)
   vals = vals[np.isfinite(vals)]
   n = int(vals.size)
@@ -326,7 +331,7 @@ def anees_consistency(
     return AneesResult(nan, dof, 0, nan, nan, "undefined", nan)
   anees = float(vals.mean())
   median = float(np.median(vals))
-  n_eff = n / autocorrelation_time(vals)
+  n_eff = n / autocorrelation_time(vals, overlap)
   lo = float(chi2.ppf(alpha / 2.0, df=n_eff * dof) / n_eff)
   hi = float(chi2.ppf(1.0 - alpha / 2.0, df=n_eff * dof) / n_eff)
   verdict = (

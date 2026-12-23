@@ -135,6 +135,11 @@ def _window_pairs(
   return i[valid], j[valid]
 
 
+def _overlap(i: np.ndarray, j: np.ndarray) -> int:
+  """Lag at which window pairs share a pose: one ends where the other starts."""
+  return round(float(np.median(j - i)))
+
+
 @dataclass
 class RelativeCalibrationResult:
   r"""Windowed translation calibration term (NEES, dof 3) at one :math:`\Delta t`.
@@ -201,7 +206,9 @@ def relative_calibration(
     results.append(
       RelativeCalibrationResult(
         window_s=float(w),
-        anees=anees_consistency(nees, dof=3, alpha=alpha),
+        anees=anees_consistency(
+          nees, dof=3, alpha=alpha, overlap=_overlap(i, j)
+        ),
         calibration_median=(
           float(np.median(calib[finite])) if finite.any() else float("nan")
         ),

@@ -68,11 +68,11 @@ from smfeval.scoring.pairwise import (
 )
 from smfeval.se3.lie import (
   adjoint,
+  body_position_covariance,
   homogeneous,
   is_positive_definite,
   pose_matrix,
   position_covariance,
-  trans_slice,
 )
 from smfeval.steps import DeterministicStep, EnsembleStep, GaussianStep, Step
 from smfeval.sync import (
@@ -612,22 +612,22 @@ class PreparedRun:
 def _usable_beliefs(steps: list[Step], header: SquareHeader) -> np.ndarray:
   """Mask of the steps every score is defined for.
 
-  A Gaussian needs positive-definite translation covariance both as the raw
-  tangent block and in the world frame; an ensemble needs weights that
-  normalize.
+  A Gaussian needs a positive-definite position covariance in both the body
+  and the world frame, since scores use either and rounding can separate the
+  two; an ensemble needs weights that normalize.
   """
   gauss = [s for s in steps if isinstance(s, GaussianStep)]
   if gauss:
-    cov = np.array([s.covariance for s in gauss])
-    ti = trans_slice(header.order)
-    cov_p = position_covariance(
+    beliefs = (
       np.array([s.translation for s in gauss]),
       np.array([s.quat_xyzw for s in gauss]),
-      cov,
+      np.array([s.covariance for s in gauss]),
       header.order,
       header.convention,
     )
-    return is_positive_definite(cov[:, ti, ti]) & is_positive_definite(cov_p)
+    return is_positive_definite(
+      body_position_covariance(*beliefs)
+    ) & is_positive_definite(position_covariance(*beliefs))
   return np.array([bool(np.isfinite(s.translation).all()) for s in steps])
 
 

@@ -78,12 +78,9 @@ def _whitened_translation_residual(
   """
   match step:
     case GaussianStep():
-      xi = pose_residual(
-        step.translation, step.quat_xyzw, ref_t, ref_q, order, convention
-      )
-      ti = trans_slice(order)
-      rho = xi[ti]
-      cov_t = step.covariance[ti, ti]
+      xi = pose_residual(step.translation, step.quat_xyzw, ref_t, ref_q, order)
+      rho = xi[trans_slice(order)]
+      cov_t = step.body_position_covariance(order, convention)
     case EnsembleStep() if step.n_eff >= 4:
       positions = step.particles[:, :3]
       rho = ref_t - step.translation

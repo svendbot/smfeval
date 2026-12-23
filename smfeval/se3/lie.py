@@ -184,31 +184,19 @@ def pose_residual(
   t2: np.ndarray,
   q2_xyzw: np.ndarray,
   order: TangentOrder = TangentOrder.TRANS_ROT,
-  convention: TangentConvention = TangentConvention.RIGHT,
 ) -> np.ndarray:
-  r"""Tangent residual between two poses, in the declared perturbation convention.
+  r"""Right-tangent residual :math:`\log(T_1^{-1} T_2)` between two poses.
 
-  A covariance is the covariance *of a perturbation*, so the residual scored
-  against it must be the perturbation the header declares:
-
-  - ``right_perturbation`` (:math:`T = T_1 \mathrm{Exp}(\xi)`) gives
-    :math:`\xi = \log(T_1^{-1} T_2)`, a residual in the body frame;
-  - ``left_perturbation`` (:math:`T = \mathrm{Exp}(\xi) T_1`) gives
-    :math:`\xi = \log(T_2 T_1^{-1}) = \mathrm{Ad}_{T_1}\log(T_1^{-1}T_2)`,
-    a residual in the world frame.
-
-  Pairing one convention's residual with the other's covariance inflates the
-  NEES by the adjoint mismatch, so callers that score against a published
-  :math:`\Sigma` must pass the convention from its header.
+  Its translation part is in the body frame at :math:`T_1` and pairs with
+  :func:`body_position_covariance`, whichever convention the belief was
+  published in.
 
   Each pose is given as a translation and ``xyzw`` quaternion; the result is
   the 6-vector in the block order selected by ``order``.
   """
-  T1 = pose_matrix(t1, q1_xyzw)
-  T2 = pose_matrix(t2, q2_xyzw)
-  if convention is TangentConvention.LEFT:
-    return se3_log(T2 @ invert(T1), order)
-  return se3_log(relative(T1, T2), order)
+  return se3_log(
+    relative(pose_matrix(t1, q1_xyzw), pose_matrix(t2, q2_xyzw)), order
+  )
 
 
 def position_covariance(
@@ -230,7 +218,8 @@ def position_covariance(
 
   Anything that compares a world-frame position difference with a sigma
   (CRPS, energy score, relative-pose windows, sync risk) needs this; the
-  tangent residual of :func:`pose_residual` pairs with the raw block instead.
+  tangent residual of :func:`pose_residual` pairs with
+  :func:`body_position_covariance` instead.
   Leading batch dimensions broadcast.
   """
   J = np.zeros((*cov.shape[:-2], 3, 6))
@@ -241,6 +230,30 @@ def position_covariance(
   else:
     J[..., trans_slice(order)] = Rotation.from_quat(quat_xyzw).as_matrix()
   return J @ cov @ np.swapaxes(J, -1, -2)
+
+
+def body_position_covariance(
+  translation: np.ndarray,
+  quat_xyzw: np.ndarray,
+  cov: np.ndarray,
+  order: TangentOrder = TangentOrder.TRANS_ROT,
+  convention: TangentConvention = TangentConvention.RIGHT,
+) -> np.ndarray:
+  r"""Body-frame (3, 3) position covariance: the right-tangent translation block.
+
+  A left-tangent belief is the right-tangent one with :math:`\xi_R =
+  \mathrm{Ad}_{T^{-1}} \xi_L`, exactly, so its block is mapped across rather
+  than scored where it stands. The raw left block grows with the distance to
+  the world origin, and scoring against it let an alignment error of a
+  fraction of a milliradian look like overconfidence far from the origin.
+  Leading batch dimensions broadcast.
+  """
+  if convention is TangentConvention.RIGHT:
+    ti = trans_slice(order)
+    return cov[..., ti, ti]
+  R = Rotation.from_quat(quat_xyzw).as_matrix()
+  cov_p = position_covariance(translation, quat_xyzw, cov, order, convention)
+  return np.swapaxes(R, -1, -2) @ cov_p @ R
 
 
 def is_positive_definite(mats: np.ndarray) -> np.ndarray:

@@ -19,11 +19,11 @@ from scipy.stats import chi2
 from smfeval.cli.main import main
 from smfeval.format import Gauge, Representation
 from smfeval.io import write_header, write_steps
-from smfeval.scoring import anees_consistency
+from smfeval.scoring import anees_consistency, relative_calibration
 from smfeval.scoring.calibration import _coverage_p
 from smfeval.scoring.summary import summarize
 from smfeval.steps import DeterministicStep, GaussianStep
-from tests._factories import square_header
+from tests._factories import Q_ID, square_header
 
 _Q90 = chi2.ppf(0.9, df=3)
 
@@ -99,31 +99,29 @@ def test_false_alarm_rate_under_slow_drift():
   assert _anees_alarms(_honest_nees(6, 1000, 1000, 0.98)) < 0.08
 
 
-def _overlapping_windows(lag: int, reps: int = 1000, n: int = 1000):
-  """NEES of pose differences over ``lag`` poses, from independent errors."""
+@pytest.mark.parametrize("rho", [0.0, 0.5])
+@pytest.mark.parametrize("lag", [1, 5, 10, 50])
+def test_false_alarm_rate_of_overlapping_windows(lag, rho):
+  """Windows ``lag`` poses long share a pose with the ones ``lag`` later."""
   rng = np.random.default_rng(7)
-  for _ in range(reps):
-    e = rng.standard_normal((n + lag, 3))
-    yield ((e[lag:] - e[:-lag]) ** 2).sum(axis=1) / 2.0
+  n = 1000
+  # The errors of the two ends are correlated by rho**lag; the published sum
+  # of covariances ignores that, so take it out to keep the filter honest.
+  cov = np.eye(6) * (1.0 - rho**lag)
+  steps = [GaussianStep(0.1 * k, np.zeros(3), Q_ID, cov) for k in range(n)]
+  alarms = []
+  for _ in range(300):
+    (cal,) = relative_calibration(
+      steps, _errors(rng, n, rho), windows_s=[0.1 * lag]
+    )
+    alarms.append(cal.anees.verdict != "consistent")
+  assert np.mean(alarms) < 0.09
 
 
-@pytest.mark.parametrize(
-  "lag",
-  [
-    1,
-    5,
-    pytest.param(
-      10,
-      marks=pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="the lag search stops after 5 quiet lags and misses the overlap: 12%",
-      ),
-    ),
-  ],
-)
-def test_false_alarm_rate_of_overlapping_windows(lag):
-  assert _anees_alarms(_overlapping_windows(lag)) < 0.08
+def test_overlap_beyond_the_series_is_ignored():
+  d = next(_honest_nees(9, 1, 50, 0.0))
+  want = anees_consistency(d, 3)
+  assert anees_consistency(d, 3, overlap=500) == want
 
 
 # whole pipeline ---------------------------------------------------------------

@@ -117,11 +117,18 @@ class _Spectrum:
   weighted_lag: float  # sum_k lambda(k/M) |k| R(k)
 
 
-def _flat_top_spectrum(values: np.ndarray | list[float]) -> _Spectrum | None:
+def _flat_top_spectrum(
+  values: np.ndarray | list[float], overlap: int = 0
+) -> _Spectrum | None:
   """Steps 1-3 of Politis & White (2004); None when there is no signal.
 
   See :func:`politis_white_block_length` for the algorithm. ``None`` covers
   series too short to estimate from and (numerically) constant ones.
+
+  With ``overlap`` = L > 0, values L apart share a pose and are correlated even
+  when the lags between are quiet, where step 1 stops looking. A second window
+  of the same width is then centred on L. Widening the first one to reach L
+  would instead add the noise of every lag between.
   """
   x = np.asarray(values, dtype=float)
   n = x.size
@@ -154,23 +161,34 @@ def _flat_top_spectrum(values: np.ndarray | list[float]) -> _Spectrum | None:
   # autocovariance array. Under strong autocorrelation k_star can land
   # above M_max/2, which would otherwise make 2*k_star exceed M_max.
   M = int(min(max(2 * k_star, 2), M_max))
-  ks = np.arange(-M, M + 1)
-  R_k = R[np.abs(ks)]
-  w = _flat_top_window(ks / M)
-  G_hat = float(np.sum(w * np.abs(ks) * R_k))
-  sigma_inf_sq = float(np.sum(w * R_k))
+  lags = np.arange(min(max(M, overlap + M if overlap else 0), n - 1) + 1)
+  if lags.size > R.size:
+    R = _autocov(x, lags[-1])
+  w = _flat_top_window(lags / M)
+  if overlap:
+    w = np.maximum(w, _flat_top_window((lags - overlap) / M))
+  w[1:] *= 2.0  # both signs of the lag
+  G_hat = float(np.sum(w * lags * R[lags]))
+  sigma_inf_sq = float(np.sum(w * R[lags]))
   return _Spectrum(float(R[0]), sigma_inf_sq, G_hat)
 
 
-def autocorrelation_time(values: np.ndarray | list[float]) -> float:
+def autocorrelation_time(
+  values: np.ndarray | list[float], overlap: int = 0
+) -> float:
   r"""Integrated autocorrelation time :math:`\tau = \sigma_\infty^2 / R(0)`.
 
   ``n`` serially dependent values carry the information of ``n / tau``
   independent ones about their mean. Clamped to :math:`[1, n]`, so apparent
   anti-correlation is never credited as extra evidence; 1.0 when the series
   is too short or constant.
+
+  ``overlap`` is the lag at which overlapping windows share a pose, 0 for a
+  per-pose series. The bootstrap block length deliberately ignores it: blocks
+  long enough to span the overlap leave too few of them, and the interval gets
+  narrower instead of wider.
   """
-  spec = _flat_top_spectrum(values)
+  spec = _flat_top_spectrum(values, overlap)
   if spec is None:
     return 1.0
   tau = spec.long_run_variance / spec.variance

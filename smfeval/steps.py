@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from smfeval.format import TangentConvention, TangentOrder, WeightFormat
-from smfeval.se3.lie import position_covariance
+from smfeval.se3.lie import body_position_covariance, position_covariance
 
 
 @dataclass
@@ -18,6 +18,14 @@ class GaussianStep:
   ) -> np.ndarray:
     """World-frame (3, 3) position covariance."""
     return position_covariance(
+      self.translation, self.quat_xyzw, self.covariance, order, convention
+    )
+
+  def body_position_covariance(
+    self, order: TangentOrder, convention: TangentConvention
+  ) -> np.ndarray:
+    """Body-frame (3, 3) position covariance."""
+    return body_position_covariance(
       self.translation, self.quat_xyzw, self.covariance, order, convention
     )
 

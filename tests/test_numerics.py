@@ -115,28 +115,20 @@ def test_scores_scale_with_the_length_unit(tmp_path, capsys, convention, unit):
   [{"shift": _FAR}, {"t0": 1.7e9}, {"unit": 1e-3}, {"unit": 1e3}],
   ids=["utm", "epoch", "mm", "km"],
 )
-def test_nees_does_not_depend_on_origin_or_unit(tmp_path, capsys, moved):
+@_conventions
+def test_nees_does_not_depend_on_origin_or_unit(
+  tmp_path, capsys, convention, moved
+):
+  """Nor on the convention: the right-tangent run is the yardstick for both."""
   want = _run(tmp_path, capsys, "nees")["anees"]["anees"]
-  got = _run(tmp_path, capsys, "nees", **moved)["anees"]["anees"]
+  got = _run(tmp_path, capsys, "nees", convention=convention, **moved)
+  got = got["anees"]["anees"]
   assert got == pytest.approx(want, rel=1e-6)
 
 
-@pytest.mark.parametrize(
-  "align",
-  [
-    "none",
-    pytest.param(
-      "se3",
-      marks=pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="alignment rotation error times the distance to the origin: "
-        "an honest filter reads as ANEES ~40",
-      ),
-    ),
-  ],
-)
+@pytest.mark.parametrize("align", ["none", "se3"])
 def test_left_nees_stays_honest_far_from_the_origin(tmp_path, capsys, align):
+  """The raw left block turned a tiny alignment rotation into ANEES 40."""
   v = _run(
     tmp_path, capsys, "nees", "--align", align, convention=LEFT, shift=_FAR
   )

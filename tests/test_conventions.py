@@ -260,11 +260,17 @@ def test_score_does_not_depend_on_how_the_belief_is_written(
   def scores(form) -> list[float]:
     files = _case(tmp_path, *form, gauge=Gauge.SIM3, scale=0.5, n=300)
     rep = _json(capsys, "score", *files, "--rpe-window", "1", *flags)
-    names = ("translation_crps", "energy_score", "interval_score")
+    names = (
+      "translation_crps",
+      "energy_score",
+      "interval_score",
+      "log_score_translation",
+    )
     return [
       *(rep["scores"][n]["mean"] for n in names),
       rep["relative_crps"][0]["crps"]["mean"],
       rep["relative_crps"][0]["mean_z2"],
+      rep["calibration"]["coverage"],
     ]
 
   want = scores(FORMS[0])
@@ -291,3 +297,26 @@ def test_pair_reads_each_files_own_block_order():
   res = pair_translation_nees(h, run(False), h_rt, run(True))
   assert res.anees.anees == pytest.approx(3.0, abs=0.6)
   assert res.k_axis == pytest.approx((1.0, 1.0, 1.0), abs=0.5)
+
+
+def test_pair_does_not_depend_on_the_convention():
+  """Two runs far from the origin, each stated on the left and on the right."""
+  rng = np.random.default_rng(10)
+  runs = {RIGHT: ([], []), LEFT: ([], [])}
+  for k, (p, q) in enumerate(_track()[:200]):
+    for side in range(2):
+      t, r = draw_from_belief(p + 1e5, q, _COV, RIGHT, rng)
+      Ad = adjoint(pose_matrix(t, r))
+      runs[RIGHT][side].append(GaussianStep(0.1 * k, t, r, _COV))
+      runs[LEFT][side].append(GaussianStep(0.1 * k, t, r, Ad @ _COV @ Ad.T))
+
+  def score(convention):
+    h = square_header(
+      Representation.GAUSSIAN_SE3, tangent_convention=convention
+    )
+    a, b = runs[convention]
+    return pair_translation_nees(h, a, h, b)
+
+  right, left = score(RIGHT), score(LEFT)
+  assert left.nees == pytest.approx(right.nees, rel=1e-4)
+  assert left.k_axis == pytest.approx(right.k_axis, rel=1e-4)
