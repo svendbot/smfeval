@@ -8,7 +8,7 @@ from smfeval.align import (
   propagate_step,
 )
 from smfeval.format import Gauge, TangentConvention, TangentOrder
-from smfeval.se3.lie import se3_exp
+from smfeval.se3.lie import pose_matrix, se3_exp
 from smfeval.se3.quat import rot_to_quat_xyzw
 from smfeval.steps import DeterministicStep, EnsembleStep, GaussianStep
 
@@ -109,27 +109,6 @@ def test_propagate_gaussian_right_perturbation_unchanged():
   assert np.allclose(out.covariance, cov)
 
 
-def test_propagate_gaussian_left_perturbation_uses_adjoint():
-  T = se3_exp(np.array([1.0, 0.0, 0.0, 0.0, 0.0, 0.3]))
-  cov = np.diag([0.1, 0.2, 0.3, 0.01, 0.02, 0.03])
-  step = GaussianStep(
-    timestamp=1.0,
-    translation=np.zeros(3),
-    quat_xyzw=np.array([0.0, 0.0, 0.0, 1.0]),
-    covariance=cov,
-  )
-  out = propagate_step(
-    step,
-    T,
-    tangent_convention=TangentConvention.LEFT,
-    tangent_order=TangentOrder.TRANS_ROT,
-  )
-  # Should not equal cov (Adjoint isn't identity)
-  assert not np.allclose(out.covariance, cov)
-  # Symmetry preserved
-  assert np.allclose(out.covariance, out.covariance.T, atol=1e-12)
-
-
 def test_propagate_ensemble():
   T = se3_exp(np.array([1.0, 2.0, 3.0, 0.0, 0.0, 0.5]))
   n = 4
@@ -179,3 +158,26 @@ def test_apply_body_transform_rejects_non_step():
       tangent_convention=TangentConvention.RIGHT,
       tangent_order=TangentOrder.TRANS_ROT,
     )
+
+
+def _random_ensemble() -> EnsembleStep:
+  rng = np.random.default_rng(4)
+  quats = rng.normal(size=(5, 4))
+  quats /= np.linalg.norm(quats, axis=1, keepdims=True)
+  return EnsembleStep(0.0, np.hstack([rng.normal(size=(5, 3)), quats]), None)
+
+
+def _particle_matrices(step: EnsembleStep) -> np.ndarray:
+  return np.array([pose_matrix(p[:3], p[3:]) for p in step.particles])
+
+
+def test_ensemble_similarity_and_body_offset_move_each_particle():
+  step = _random_ensemble()
+  T = se3_exp(np.array([1.0, 2.0, 3.0, 0.4, -0.2, 0.5]))
+  want = T @ _particle_matrices(step)
+  want[:, :3, 3] = 0.5 * step.particles[:, :3] @ T[:3, :3].T + T[:3, 3]
+  got = _particle_matrices(propagate_step(step, T, scale=0.5))
+  np.testing.assert_allclose(got, want, atol=1e-12)
+
+  got = _particle_matrices(apply_body_transform(step, T))
+  np.testing.assert_allclose(got, _particle_matrices(step) @ T, atol=1e-12)

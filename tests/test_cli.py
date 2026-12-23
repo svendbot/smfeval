@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from smfeval.cli.main import main
 from smfeval.format import (
@@ -13,7 +14,8 @@ from smfeval.format import (
   WeightFormat,
 )
 from smfeval.io import load_square, write_header, write_steps
-from smfeval.steps import EnsembleStep, GaussianStep
+from smfeval.se3 import pose_matrix, rot_to_quat_xyzw, se3_exp
+from smfeval.steps import DeterministicStep, EnsembleStep, GaussianStep
 from tests._factories import det_step as _det_step
 from tests._factories import gauss_step, square_header
 
@@ -356,47 +358,29 @@ def test_score_body_frame_mismatch_rejected(
   assert "'imu'" in err and "'lidar'" in err
 
 
-def test_score_body_frame_transform_applied(
-  tmp_path: Path, capsys: pytest.CaptureFixture
-):
-  # Same positions in both; estimate orientations rotated 90° about z relative
-  # to reference (which is identity). The body-frame transform R = R_z(-π/2) should
-  # bring them into agreement so scoring proceeds without saturating.
-  n = 30
-  ts = np.linspace(0.0, 3.0, n)
-  pos = np.column_stack([ts * 0.5, np.zeros(n), np.zeros(n)])
-  est_path = tmp_path / "est.SQUARE"
-  ref_path = tmp_path / "ref.SQUARE"
-  R_z90 = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
-  q_z90 = np.array([0.0, 0.0, np.sin(np.pi / 4), np.cos(np.pi / 4)])
-  est_steps = []
-  cov = np.diag([0.01, 0.01, 0.01, 0.001, 0.001, 0.001])
-  for t, p in zip(ts, pos, strict=False):
-    est_steps.append(
-      GaussianStep(timestamp=t, translation=p, quat_xyzw=q_z90, covariance=cov)
+def test_score_body_frame_transform_applied(tmp_path, capsys):
+  """The offset must cancel the lever arm on a turning body exactly."""
+  T_off = se3_exp(np.array([0.5, -0.2, 0.3, 0.1, 0.4, -0.8]))
+  est, ref = [], []
+  for k in range(40):
+    p = np.array([0.5 * k, np.sin(0.2 * k), 0.0])
+    q = Rotation.from_euler("z", 0.1 * k).as_quat()
+    est.append(DeterministicStep(0.1 * k, p, q))
+    T = pose_matrix(p, q) @ T_off
+    ref.append(
+      DeterministicStep(0.1 * k, T[:3, 3], rot_to_quat_xyzw(T[:3, :3]))
     )
-  ref_steps = [_det_step(t, p) for t, p in zip(ts, pos, strict=False)]
-  _write(est_path, _gauss_header(body_frame="imu"), est_steps)
-  _write(ref_path, _det_header(body_frame="lidar"), ref_steps)
-  # T_est_body__ref_body: ref_body (identity-oriented) expressed in est_body
-  # (z-90-rotated) coords → R = R_z(-π/2).
+  _write(tmp_path / "est.SQUARE", _det_header("imu"), est)
+  _write(tmp_path / "ref.SQUARE", _det_header("lidar"), ref)
   extr = tmp_path / "extrinsic.json"
-  extr.write_text(json.dumps({"R": R_z90.T.flatten().tolist(), "t": [0, 0, 0]}))
-  rc = main(
-    [
-      "score",
-      str(est_path),
-      str(ref_path),
-      "--body-frame-transform",
-      str(extr),
-      "--n_samples",
-      "16",
-    ]
+  extr.write_text(
+    json.dumps({"R": T_off[:3, :3].tolist(), "t": T_off[:3, 3].tolist()})
   )
-  out = capsys.readouterr().out
-  assert rc == 0
-  # The body-frame transform path runs end-to-end and a report is produced.
-  assert "Translation CRPS" in out
+  argv = ["score", str(tmp_path / "est.SQUARE"), str(tmp_path / "ref.SQUARE")]
+  argv += ["--body-frame-transform", str(extr), "--json"]
+  assert main(argv) == 0
+  rep = json.loads(capsys.readouterr().out)
+  assert rep["scores"]["translation_crps"]["max"] < 1e-9
 
 
 # --- nees verb ----------------------------------------------------------------
@@ -650,7 +634,9 @@ def test_validate_rejects_decreasing_timestamps(tmp_path, capsys):
 
 def test_validate_strict_rejects_non_unit_quaternion(tmp_path, capsys):
   p = tmp_path / "quat.SQUARE"
-  step = replace(_gauss_step(0.0, np.zeros(3)), quat_xyzw=np.zeros(4))
+  step = replace(
+    _gauss_step(0.0, np.zeros(3)), quat_xyzw=np.array([0.0, 0.0, 0.0, 2.0])
+  )
   _write(p, _gauss_header(), [step])
   assert "not unit norm" in _strict_error(p, capsys)
 
@@ -836,3 +822,65 @@ def test_malformed_window_list_is_a_usage_error(tmp_path, capsys):
   with pytest.raises(SystemExit):
     main(["score", str(est), str(ref), "--rpe-window", "0.1,x"])
   assert "--rpe-window" in capsys.readouterr().err
+
+
+# --- options reach the computation ----------------------------------------------
+
+
+def test_alpha_reaches_the_coverage_and_the_verdict(tmp_path, capsys):
+  est, ref = _write_calibration_case(tmp_path, scale=1.0)
+  assert main(["score", str(est), str(ref), "--alpha", "0.5", "--json"]) == 0
+  cal = json.loads(capsys.readouterr().out)["calibration"]
+  assert cal["nominal_coverage"] == 0.5
+  assert cal["coverage"] == pytest.approx(0.5, abs=0.12)
+
+  def width(alpha: str) -> float:
+    assert main(["nees", str(est), str(ref), "--alpha", alpha, "--json"]) == 0
+    anees = json.loads(capsys.readouterr().out)["anees"]
+    return anees["hi"] - anees["lo"]
+
+  # normal quantiles: 0.674 / 2.576
+  assert width("0.5") / width("0.01") == pytest.approx(0.26, abs=0.02)
+
+
+@pytest.mark.parametrize("sync", ["nearest", "interpolate_ref"])
+def test_t_offset_corrects_a_shifted_clock(tmp_path, capsys, sync):
+  ts = np.arange(100) * 0.1
+  pos = np.column_stack([3 * ts, np.sin(ts), np.zeros(100)])
+  est = [_det_step(t + 0.3, p) for t, p in zip(ts, pos, strict=True)]
+  ref = [_det_step(t, p) for t, p in zip(ts, pos, strict=True)]
+  _write(tmp_path / "est.SQUARE", _det_header(), est)
+  _write(tmp_path / "ref.SQUARE", _det_header(), ref)
+  argv = ["score", str(tmp_path / "est.SQUARE"), str(tmp_path / "ref.SQUARE")]
+  argv += ["--align", "none", "--sync", sync, "--t_offset", "-0.3", "--json"]
+  assert main(argv) == 0
+  rep = json.loads(capsys.readouterr().out)
+  assert rep["scores"]["translation_crps"]["mean"] < 1e-3
+
+
+@pytest.mark.parametrize(
+  ("row", "message"),
+  [
+    ("1.5 nan 0 0 0 0 0 1", "non-finite"),
+    ("inf 0 0 0 0 0 0 1", "non-finite"),
+    ("1.5 0 0 0 0 0 0 0", "zero norm"),
+  ],
+)
+def test_a_row_that_is_not_a_pose_is_an_error(tmp_path, capsys, row, message):
+  """One such row used to end in an SVD or scipy traceback."""
+  bad, ok = tmp_path / "bad.SQUARE", tmp_path / "ok.SQUARE"
+  steps = [_det_step(0.1 * k, np.full(3, 0.1 * k)) for k in range(15)]
+  _write(ok, _det_header(), steps)
+  bad.write_text(ok.read_text() + row + "\n")
+  for argv in (["score", str(bad), str(ok)], ["score", str(ok), str(bad)]):
+    assert main(argv) == 2
+    assert message in capsys.readouterr().err
+
+
+def test_ensemble_reference_is_rejected(tmp_path, capsys):
+  header, step = _ensemble(np.ones(4))
+  _write(tmp_path / "ens.SQUARE", header, [step])
+  _write(tmp_path / "det.SQUARE", _det_header(), [_det_step(0.0, np.zeros(3))])
+  argv = ["score", str(tmp_path / "det.SQUARE"), str(tmp_path / "ens.SQUARE")]
+  assert main(argv) == 2
+  assert "one pose per timestamp" in capsys.readouterr().err

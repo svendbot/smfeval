@@ -113,7 +113,7 @@ def test_row_error_reports_line_number():
   h = _gaussian_header()
   src = io.StringIO()
   write_header(src, h)
-  src.write("1.0 " + " ".join(["0"] * 28) + "\n")  # valid 29-field row
+  src.write("1.0 0 0 0 0 0 0 1" + " 0" * 21 + "\n")  # valid 29-field row
   src.write("2.0 0 0 0 0 0 0 1\n")  # bad row, second data row
   src.seek(0)
   parse_header(src)

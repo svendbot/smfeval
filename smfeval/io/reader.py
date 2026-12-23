@@ -68,6 +68,21 @@ def _iter_with_truncation(
     yield lineno, text
 
 
+def _numbers(lineno: int, line: str) -> list[float]:
+  try:
+    return [float(p) for p in line.split()]
+  except ValueError as e:
+    raise FormatError(f"row {lineno}: non-numeric value: {line!r}") from e
+
+
+def _check_pose(lineno: int, timestamp: float, pose: list[float]) -> None:
+  """Reject what is not a pose; one such row would poison the alignment."""
+  if not np.isfinite([timestamp, *pose]).all():
+    raise FormatError(f"row {lineno}: non-finite timestamp or pose")
+  if np.linalg.norm(pose[3:]) == 0.0:
+    raise FormatError(f"row {lineno}: quaternion has zero norm")
+
+
 def _iter_gaussian(f: TextIO) -> Iterator[GaussianStep]:
   for lineno, line in _iter_with_truncation(_data_lines(f), 29):
     parts = line.split()
@@ -75,10 +90,8 @@ def _iter_gaussian(f: TextIO) -> Iterator[GaussianStep]:
       raise FormatError(
         f"row {lineno}: gaussian_se3 row has {len(parts)} fields, expected 29"
       )
-    try:
-      vals = [float(p) for p in parts]
-    except ValueError as e:
-      raise FormatError(f"row {lineno}: non-numeric value: {line!r}") from e
+    vals = _numbers(lineno, line)
+    _check_pose(lineno, vals[0], vals[1:8])
     yield GaussianStep(
       timestamp=vals[0],
       translation=np.array(vals[1:4]),
@@ -94,10 +107,8 @@ def _iter_deterministic(f: TextIO) -> Iterator[DeterministicStep]:
       raise FormatError(
         f"row {lineno}: deterministic row has {len(parts)} fields, expected 8"
       )
-    try:
-      vals = [float(p) for p in parts]
-    except ValueError as e:
-      raise FormatError(f"row {lineno}: non-numeric value: {line!r}") from e
+    vals = _numbers(lineno, line)
+    _check_pose(lineno, vals[0], vals[1:8])
     yield DeterministicStep(
       timestamp=vals[0],
       translation=np.array(vals[1:4]),
@@ -133,16 +144,9 @@ def _iter_ensemble(f: TextIO, header: SquareHeader) -> Iterator[EnsembleStep]:
         f"expected {expected}"
       )
     ts_str = parts[0]
-    try:
-      pid = int(parts[1])
-      if weighted:
-        weight = float(parts[2])
-        pose = [float(p) for p in parts[3:]]
-      else:
-        weight = 0.0
-        pose = [float(p) for p in parts[2:]]
-    except ValueError as e:
-      raise FormatError(f"row {lineno}: non-numeric value: {line!r}") from e
+    vals = _numbers(lineno, line)
+    pose = vals[-7:]
+    _check_pose(lineno, vals[0], pose)
 
     if current_ts_str is not None and ts_str != current_ts_str:
       if ts_str in seen_ts:
@@ -158,16 +162,16 @@ def _iter_ensemble(f: TextIO, header: SquareHeader) -> Iterator[EnsembleStep]:
       weights = []
       next_pid = 0
 
-    if pid != next_pid:
+    if parts[1] != str(next_pid):
       raise FormatError(
-        f"row {lineno}: particle_id {pid}, expected {next_pid} "
+        f"row {lineno}: particle_id {parts[1]}, expected {next_pid} "
         "(ids must run 0..n-1 within a timestep)"
       )
     current_ts_str = ts_str
     particles.append(pose)
     next_pid += 1
     if weighted:
-      weights.append(weight)
+      weights.append(vals[2])
 
   step = _flush()
   if step is not None:

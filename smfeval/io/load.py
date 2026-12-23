@@ -242,7 +242,13 @@ def load_reference(
   must declare it; raises :class:`FormatError` when it does not.
   """
   if not looks_like_tum(path):
-    return load_square(path)
+    header, steps = load_square(path)
+    if header.representation is Representation.ENSEMBLE_SE3:
+      raise FormatError(
+        "the reference must have one pose per timestamp; "
+        f"{path.name} is ensemble_se3"
+      )
+    return header, steps
   if body_frame is None:
     raise FormatError(
       "reference file is plain TUM but its body frame is not declared; "

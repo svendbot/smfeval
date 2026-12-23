@@ -5,8 +5,8 @@ Conventions (from spec):
 - left-perturbation (T_world = Exp(ξ) · T_mean): Σ ← Ad_T · Σ · Ad_T^⊤.
 - ensembles: each particle ← T·p_i, weights invariant.
 
-For Sim(3), the scale `s` enters the translation block of the Adjoint and
-multiplies translations.
+For Sim(3), the scale `s` multiplies translations and the translation-to-
+translation block of the Adjoint: rho' = s R rho + [t]_x R omega.
 """
 
 from dataclasses import replace
@@ -27,8 +27,10 @@ def _scaled_adjoint(
 ) -> np.ndarray:
   Ad = adjoint(T, order)
   if scale != 1.0:
+    # Only the translation block: the [t]_x R lever arm is measured in the
+    # target frame, so it is already at the target's scale.
     ti = trans_slice(order)
-    Ad[ti, :] *= scale
+    Ad[ti, ti] *= scale
   return Ad
 
 

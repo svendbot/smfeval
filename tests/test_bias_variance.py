@@ -36,6 +36,7 @@ def test_constant_drift_is_pure_bias_on_the_right_axis(drift, axis):
   assert len(results) == 1
   r = results[0]
   assert r.dominant_axis == axis
+  np.testing.assert_allclose(r.bias, drift, atol=1e-12)
   assert r.bias_fraction > 0.999999
   assert np.allclose(r.std, 0.0, atol=1e-12)
   assert np.isclose(r.mse, float(drift @ drift), rtol=1e-9)

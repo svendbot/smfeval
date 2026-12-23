@@ -19,6 +19,11 @@
   the body frame that `right_perturbation` declares. FAST-LIO2 on
   christ-church-03 moves from k = 441 to 416. **SQUARE files written by the
   earlier converters are mislabelled and should be converted again.**
+- Aligning a `left_perturbation` belief over `sim3` scaled its lever-arm term
+  as well as its translation block. An honest filter read as ANEES 8.7 at
+  scale 0.5 and 1.6 at scale 2, instead of 3.
+- Non-finite poses, zero-norm quaternions, and an `ensemble_se3` reference are
+  reported as errors, not tracebacks.
 - `score` works on `ensemble_se3` files. It raised `AttributeError` on every
   one, because alignment needs a point estimate and particles have none; it is
   now fitted to the weighted mean position.

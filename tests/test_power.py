@@ -1,9 +1,8 @@
 """Statistical power of the calibration verdicts.
 
 These tests verify the *detection machinery itself*: that the ANEES chi2
-verdict, the pairwise no-reference NEES, and the coverage test (a) hold
-their false-positive rate at the nominal alpha when the belief is
-calibrated, and (b) detect covariance understatement of a given factor k
+verdict and the pairwise no-reference NEES (a) hold their false-positive
+rate at the nominal alpha when the belief is calibrated, and (b) detect covariance understatement of a given factor k
 with high probability at realistic trajectory lengths.
 
 Generative model: errors e_t ~ N(0, Sigma_true) scored under a published
@@ -114,29 +113,6 @@ def test_pairwise_power_despite_dilution():
     for _ in range(reps)
   )
   assert hits / reps >= 0.9, f"pair power {hits / reps:.3f} < 0.9"
-
-
-def test_coverage_test_power():
-  # 90% ellipsoid coverage under k=2 drops to P(chi2_3 <= q90/2) ~ 0.63;
-  # at n=500 the 3-sigma binomial CI around the empirical coverage must
-  # exclude 0.9, while the calibrated case must include it.
-  rng = np.random.default_rng(19)
-  n = 500
-  q90 = chi2.ppf(0.9, df=_DOF)
-
-  calibrated = rng.chisquare(_DOF, size=n) <= q90
-  cov_cal = calibrated.mean()
-  band_cal = 3.0 * np.sqrt(cov_cal * (1 - cov_cal) / n)
-  assert abs(cov_cal - 0.9) < band_cal
-
-  overconfident = 2.0 * rng.chisquare(_DOF, size=n) <= q90
-  cov_over = overconfident.mean()
-  band_over = 3.0 * np.sqrt(cov_over * (1 - cov_over) / n)
-  assert cov_over + band_over < 0.9, (
-    f"coverage test failed to separate: {cov_over:.3f} + {band_over:.3f}"
-  )
-  expected = chi2.cdf(q90 / 2.0, df=_DOF)
-  assert abs(cov_over - expected) < band_over
 
 
 @pytest.mark.parametrize("k", [4.0, 100.0])

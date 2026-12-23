@@ -381,9 +381,7 @@ def _strict_row_problems(k: int, s: Step) -> list[str]:
         problems.append(f"row {k}: weights do not normalize to probabilities")
   else:
     poses = np.concatenate([s.translation, s.quat_xyzw])[None, :]
-  if not np.all(np.isfinite(poses)):
-    problems.append(f"row {k}: non-finite pose")
-  elif np.any(
+  if np.any(
     np.abs(np.linalg.norm(poses[:, 3:], axis=1) - 1.0) > _STRICT_QUAT_NORM_TOL
   ):
     problems.append(f"row {k}: quaternion is not unit norm")
