@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from enum import Enum
 
-FORMAT_VERSION = "SQUARE/0.3"
+FORMAT_VERSION = "SQUARE/0.4"
 
 
 class FormatError(ValueError):
@@ -40,6 +40,20 @@ class WeightFormat(str, Enum):
   LOG = "log"
 
 
+class TimestampUnit(str, Enum):
+  """Unit of the timestamps in a file. Loaded steps are always in seconds."""
+
+  SECONDS = "seconds"
+  MILLISECONDS = "milliseconds"
+  MICROSECONDS = "microseconds"
+  NANOSECONDS = "nanoseconds"
+
+  @property
+  def digits(self) -> int:
+    """Decimal digits between this unit and seconds."""
+    return 3 * list(TimestampUnit).index(self)
+
+
 @dataclass
 class SquareHeader:
   format_version: str
@@ -47,18 +61,15 @@ class SquareHeader:
   pose_frame: str
   body_frame: str
   gauge: Gauge
-  timestamp_unit: str
+  timestamp_unit: TimestampUnit
   algorithm: str
   algorithm_version: str
 
   tangent_convention: TangentConvention | None = None
   tangent_order: TangentOrder | None = None
-  rotation_param: str | None = None
 
   weighted: bool | None = None
   weight_format: WeightFormat | None = None
-  weights_normalized: bool | None = None
-  particle_count_hint: int | None = None
 
   @property
   def order(self) -> TangentOrder:
@@ -83,7 +94,7 @@ class TumHeader:
       pose_frame=self.pose_frame,
       body_frame=self.body_frame,
       gauge=Gauge.FIXED,
-      timestamp_unit="seconds",
+      timestamp_unit=TimestampUnit.SECONDS,
       algorithm="tum",
       algorithm_version="0",
     )

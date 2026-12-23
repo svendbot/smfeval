@@ -14,6 +14,7 @@ from smfeval.format import (
   SquareHeader,
   TangentConvention,
   TangentOrder,
+  TimestampUnit,
 )
 from smfeval.se3 import pose_matrix, rot_to_quat_xyzw, se3_exp
 from smfeval.steps import DeterministicStep, GaussianStep
@@ -29,7 +30,7 @@ def square_header(representation: Representation, **overrides) -> SquareHeader:
     "pose_frame": "world",
     "body_frame": "imu",
     "gauge": Gauge.SE3,
-    "timestamp_unit": "seconds",
+    "timestamp_unit": TimestampUnit.SECONDS,
     "algorithm": "testbot",
     "algorithm_version": "1.0",
   }
@@ -37,7 +38,6 @@ def square_header(representation: Representation, **overrides) -> SquareHeader:
     fields |= {
       "tangent_convention": TangentConvention.RIGHT,
       "tangent_order": TangentOrder.TRANS_ROT,
-      "rotation_param": "axis_angle",
     }
   fields |= overrides
   return SquareHeader(**fields)

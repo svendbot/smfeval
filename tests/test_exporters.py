@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from smfeval.format import FORMAT_VERSION
 from smfeval.se3.lie import position_covariance
 
 EXPORTERS = Path(__file__).resolve().parent.parent / "exporters"
@@ -40,3 +41,10 @@ def test_native_covariance_round_trips_to_world_frame(path, monkeypatch):
     position_covariance(np.zeros(3), q, square), native[:3, :3]
   )
   np.testing.assert_allclose(square[3:, 3:], native[3:, 3:])
+
+
+def test_exporters_write_the_version_the_reader_accepts():
+  paths = sorted(EXPORTERS.glob("*/bag_to_square.py"))
+  assert paths
+  for path in paths:
+    assert f"#%FORMAT {FORMAT_VERSION}\\n" in path.read_text(), path.parent.name

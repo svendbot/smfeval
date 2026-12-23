@@ -83,12 +83,11 @@ def test_wide_tum_is_headerless_square_body(tmp_path):
 
   square = tmp_path / "same.SQUARE"
   square.write_text(
-    "#%FORMAT SQUARE/0.3\n#%REPRESENTATION gaussian_se3\n"
+    "#%FORMAT SQUARE/0.4\n#%REPRESENTATION gaussian_se3\n"
     "#%POSE_FRAME world\n#%BODY_FRAME imu\n#%GAUGE se3\n"
     "#%TIMESTAMP_UNIT seconds\n#%ALGORITHM x\n#%ALGORITHM_VERSION 0\n"
     "#%TANGENT_CONVENTION right_perturbation\n"
-    "#%TANGENT_ORDER translation_rotation\n#%ROTATION_PARAM axis_angle\n"
-    + wide.read_text()
+    "#%TANGENT_ORDER translation_rotation\n" + wide.read_text()
   )
 
   h_w, s_w = load_tum_gaussian(wide, pose_frame="world", body_frame="imu")

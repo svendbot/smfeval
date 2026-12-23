@@ -11,9 +11,7 @@ The committed excerpts are derived from the Oxford Spires dataset and are
 redistributed under CC BY-NC-SA 4.0 with attribution — see
 tests/fixtures/regression/DATA_LICENSE.md.
 
-traj.SQUARE must come from the current exporters. Runs exported before
-2026-12-23 carry the position covariance in the world frame while declaring
-right_perturbation; convert them again from the bag first.
+traj.SQUARE must come from the current exporters; older files are rejected.
 
 Point SLAM_BENCHMARK at a local slam_benchmark checkout, then:
   SLAM_BENCHMARK=/path/to/slam_benchmark \

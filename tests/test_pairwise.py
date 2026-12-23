@@ -38,7 +38,6 @@ def _header(
     body_frame=body_frame,
     tangent_convention=convention,
     tangent_order=TangentOrder.TRANS_ROT,
-    rotation_param="axis_angle",
   )
 
 

@@ -1,10 +1,18 @@
 # SQUARE-Format Specification
 
-**Version:** SQUARE/0.3
+**Version:** SQUARE/0.4
 
 The spec version is the SQUARE format version, single-sourced from
 `smfeval.format.FORMAT_VERSION` and checked in CI. It changes only when the
-byte format changes, not with the smfeval release version.
+byte format or its meaning changes, not with the smfeval release version.
+Readers accept the current version only.
+
+0.4 has the same row layout as 0.3. `TIMESTAMP_UNIT` accepts more than seconds,
+and `ROTATION_PARAM`, `WEIGHTS_NORMALIZED`, and `PARTICLE_COUNT_HINT` are gone.
+0.3 files are not accepted, because those written by the smfeval exporters hold
+a world-frame position covariance under `right_perturbation`. Export them again,
+or run `scripts/convert_square_03.py`, which finds and corrects them. Do not
+edit the header.
 
 ## File Format
 
@@ -20,12 +28,12 @@ representation.
 Common to all representations:
 
 ```
-#%FORMAT SQUARE/0.3
+#%FORMAT SQUARE/0.4
 #%REPRESENTATION <gaussian_se3 | ensemble_se3 | deterministic>
 #%POSE_FRAME world
 #%BODY_FRAME <name>
 #%GAUGE <fixed | se3 | gravity_yaw | sim3>
-#%TIMESTAMP_UNIT seconds
+#%TIMESTAMP_UNIT <seconds | milliseconds | microseconds | nanoseconds>
 #%ALGORITHM <name>
 #%ALGORITHM_VERSION <version>
 ```
@@ -51,7 +59,6 @@ Gaussian-specific:
 ```
 #%TANGENT_CONVENTION <right_perturbation | left_perturbation>
 #%TANGENT_ORDER <translation_rotation | rotation_translation>
-#%ROTATION_PARAM axis_angle
 ```
 
 Ensemble-specific:
@@ -59,8 +66,6 @@ Ensemble-specific:
 ```
 #%WEIGHTED <true | false>
 #%WEIGHT_FORMAT <linear | log>
-#%WEIGHTS_NORMALIZED <true | false>
-#%PARTICLE_COUNT_HINT <N>   (optional)
 ```
 
 ### Frame and Gauge
@@ -100,21 +105,22 @@ The weight column is present iff `WEIGHTED true`. Particles are contiguous
 within a timestep and timestamps are monotonically non-decreasing.
 `particle_id` is a within-timestep row index with no cross-timestep meaning.
 
-`deterministic` is identical to TUM, so existing reference files are valid
+`deterministic` rows are identical to TUM, so existing reference files are valid
 input.
 
 ### Structural Rules
 
-- Timestamps have at least 6 decimal places. Parsers group ensemble rows by
-  string equality.
+- Timestamps are in the declared `TIMESTAMP_UNIT` and resolve at least a
+  microsecond. Readers convert them to seconds. Only files in seconds have
+  TUM-compatible rows. Parsers group ensemble rows by string equality.
 - Writers flush at timestep boundaries. Readers tolerate a truncated final
   timestep (append-safe).
 - Ensemble size may vary across timesteps (KLD-sampling, dynamic resampling).
 - Timestamps are non-decreasing. Readers reject files where they run backwards,
-  a `FORMAT` other than the current one, or a `TIMESTAMP_UNIT` other than
-  `seconds`.
+  and files with a `FORMAT` other than the current one.
 - Weights are stored in the filter's native form (linear or log, normalized or
   not). Normalization is a scoring-time derivation.
+- Tangent rotations are axis-angle vectors in radians, translations in metres.
 - Gaussian covariances are the 6×6 pose marginal in the declared tangent
   convention. Writers convert from algorithm-native conventions at write time.
   In particular, a filter whose position error is additive in the world frame

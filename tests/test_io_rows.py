@@ -1,4 +1,5 @@
 import io
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -8,11 +9,12 @@ from smfeval.format import (
   Gauge,
   Representation,
   SquareHeader,
+  TimestampUnit,
   WeightFormat,
 )
 from smfeval.io import iter_steps, parse_header, write_header, write_steps
 from smfeval.steps import DeterministicStep, EnsembleStep, GaussianStep
-from tests._factories import square_header
+from tests._factories import det_step, square_header
 
 RNG = np.random.default_rng(42)
 
@@ -27,7 +29,6 @@ def _ensemble_header(weighted: bool = True) -> SquareHeader:
     gauge=Gauge.SIM3,
     weighted=weighted,
     weight_format=WeightFormat.LOG,
-    weights_normalized=False,
   )
 
 
@@ -264,3 +265,44 @@ def test_writer_rejects_mismatched_step_type():
   buf = io.StringIO()
   with pytest.raises(ValueError, match="ensemble_se3"):
     write_steps(buf, [_random_ensemble_step(1.0, 2, True)], h)
+
+
+@pytest.mark.parametrize(
+  ("unit", "text"),
+  [
+    ("seconds", "1710755138.355631351"),
+    ("milliseconds", "1710755138355.631351"),
+    ("microseconds", "1710755138355631.351"),
+    ("nanoseconds", "1710755138355631351"),
+  ],
+)
+def test_every_unit_loads_the_same_seconds(unit, text):
+  """Exactly the same: a float division would round a second time."""
+  ensemble = square_header(
+    Representation.ENSEMBLE_SE3,
+    timestamp_unit=TimestampUnit(unit),
+    weighted=False,
+    weight_format=WeightFormat.LINEAR,
+  )
+  rows = {
+    Representation.DETERMINISTIC: f"{text} 0 0 0 0 0 0 1\n",
+    Representation.GAUSSIAN_SE3: f"{text} 0 0 0 0 0 0 1" + " 0" * 21 + "\n",
+    Representation.ENSEMBLE_SE3: f"{text} 0 0 0 0 0 0 0 1\n",
+  }
+  for representation, row in rows.items():
+    header = replace(ensemble, representation=representation)
+    (step,) = iter_steps(io.StringIO(row), header)
+    assert step.timestamp == 1710755138.355631351
+
+
+@pytest.mark.parametrize("unit", list(TimestampUnit))
+def test_steps_are_written_in_the_declared_unit(unit):
+  header = square_header(Representation.DETERMINISTIC, timestamp_unit=unit)
+  out = io.StringIO()
+  write_steps(out, [det_step(12.345678901, np.zeros(3))], header)
+  digits = unit.digits
+  ts = out.getvalue().split()[0]
+  assert ts.replace(".", "") == "12345678901"
+  assert len(ts.partition(".")[2]) == 9 - digits
+  (step,) = iter_steps(io.StringIO(out.getvalue()), header)
+  assert step.timestamp == 12.345678901

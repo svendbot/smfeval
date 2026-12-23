@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from decimal import Decimal
 from typing import TextIO
 
 import numpy as np
@@ -7,6 +8,7 @@ from smfeval.format import (
   FormatError,
   Representation,
   SquareHeader,
+  TimestampUnit,
   WeightFormat,
 )
 from smfeval.io.triangular import unpack_lower_triangular
@@ -14,10 +16,10 @@ from smfeval.steps import DeterministicStep, EnsembleStep, GaussianStep, Step
 
 
 def iter_steps(f: TextIO, header: SquareHeader) -> Iterator[Step]:
-  """Parse data rows, rejecting timestamps that run backwards.
+  """Parse data rows into steps with timestamps in seconds.
 
-  The spec requires non-decreasing timestamps, and matching, windowing, and
-  the autocorrelation estimate all silently misbehave without them.
+  Timestamps that run backwards are rejected: matching, windowing, and the
+  autocorrelation estimate all silently misbehave on them.
   """
   previous = -np.inf
   for step in _iter_rows(f, header):
@@ -32,11 +34,11 @@ def iter_steps(f: TextIO, header: SquareHeader) -> Iterator[Step]:
 
 def _iter_rows(f: TextIO, header: SquareHeader) -> Iterator[Step]:
   if header.representation is Representation.GAUSSIAN_SE3:
-    yield from _iter_gaussian(f)
+    yield from _iter_gaussian(f, header)
   elif header.representation is Representation.ENSEMBLE_SE3:
     yield from _iter_ensemble(f, header)
   else:
-    yield from _iter_deterministic(f)
+    yield from _iter_deterministic(f, header)
 
 
 def _data_lines(f: TextIO) -> Iterator[tuple[int, str, bool]]:
@@ -75,6 +77,11 @@ def _numbers(lineno: int, line: str) -> list[float]:
     raise FormatError(f"row {lineno}: non-numeric value: {line!r}") from e
 
 
+def _seconds(text: str, unit: TimestampUnit) -> float:
+  """Convert in decimal: a float division would round nanoseconds twice."""
+  return float(Decimal(text).scaleb(-unit.digits))
+
+
 def _check_pose(lineno: int, timestamp: float, pose: list[float]) -> None:
   """Reject what is not a pose; one such row would poison the alignment."""
   if not np.isfinite([timestamp, *pose]).all():
@@ -83,7 +90,7 @@ def _check_pose(lineno: int, timestamp: float, pose: list[float]) -> None:
     raise FormatError(f"row {lineno}: quaternion has zero norm")
 
 
-def _iter_gaussian(f: TextIO) -> Iterator[GaussianStep]:
+def _iter_gaussian(f: TextIO, header: SquareHeader) -> Iterator[GaussianStep]:
   for lineno, line in _iter_with_truncation(_data_lines(f), 29):
     parts = line.split()
     if len(parts) != 29:
@@ -93,14 +100,16 @@ def _iter_gaussian(f: TextIO) -> Iterator[GaussianStep]:
     vals = _numbers(lineno, line)
     _check_pose(lineno, vals[0], vals[1:8])
     yield GaussianStep(
-      timestamp=vals[0],
+      timestamp=_seconds(parts[0], header.timestamp_unit),
       translation=np.array(vals[1:4]),
       quat_xyzw=np.array(vals[4:8]),
       covariance=unpack_lower_triangular(vals[8:]),
     )
 
 
-def _iter_deterministic(f: TextIO) -> Iterator[DeterministicStep]:
+def _iter_deterministic(
+  f: TextIO, header: SquareHeader
+) -> Iterator[DeterministicStep]:
   for lineno, line in _iter_with_truncation(_data_lines(f), 8):
     parts = line.split()
     if len(parts) != 8:
@@ -110,7 +119,7 @@ def _iter_deterministic(f: TextIO) -> Iterator[DeterministicStep]:
     vals = _numbers(lineno, line)
     _check_pose(lineno, vals[0], vals[1:8])
     yield DeterministicStep(
-      timestamp=vals[0],
+      timestamp=_seconds(parts[0], header.timestamp_unit),
       translation=np.array(vals[1:4]),
       quat_xyzw=np.array(vals[4:8]),
     )
@@ -130,7 +139,7 @@ def _iter_ensemble(f: TextIO, header: SquareHeader) -> Iterator[EnsembleStep]:
     if not particles:
       return None
     return EnsembleStep(
-      timestamp=float(current_ts_str),  # type: ignore[arg-type]
+      timestamp=_seconds(current_ts_str or "", header.timestamp_unit),
       particles=np.array(particles),
       weights=np.array(weights) if weighted else None,
       weight_format=header.weight_format or WeightFormat.LINEAR,

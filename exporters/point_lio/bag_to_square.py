@@ -8,7 +8,6 @@ nav_msgs/Odometry.pose.covariance with the active IKFoM filter's top-left
 Conventions are pinned by the patch:
   TANGENT_CONVENTION right_perturbation
   TANGENT_ORDER      translation_rotation   (pos[0..2], rot[3..5])
-  ROTATION_PARAM     axis_angle
 
 BODY_FRAME=imu: Point-LIO publishes the IMU-frame pose (`child_frame_id =
 "body"`, same as FAST-LIO2). Scoring against Spires LiDAR-frame reference needs
@@ -64,7 +63,7 @@ def main():
     wrote_header = False
     for _, msg, _ in bag.read_messages(topics=[topic]):
       if not wrote_header:
-        f.write("#%FORMAT SQUARE/0.3\n")
+        f.write("#%FORMAT SQUARE/0.4\n")
         f.write("#%REPRESENTATION gaussian_se3\n")
         f.write("#%POSE_FRAME world\n")
         f.write(f"#%BODY_FRAME {BODY_FRAME}\n")
@@ -74,7 +73,6 @@ def main():
         f.write(f"#%ALGORITHM_VERSION {ALGORITHM_VERSION}\n")
         f.write("#%TANGENT_CONVENTION right_perturbation\n")
         f.write("#%TANGENT_ORDER translation_rotation\n")
-        f.write("#%ROTATION_PARAM axis_angle\n")
         wrote_header = True
 
       ts = msg.header.stamp.to_sec()

@@ -35,7 +35,6 @@ def _text(representation: Representation, make) -> str:
     overrides = {
       "weighted": True,
       "weight_format": WeightFormat.LINEAR,
-      "weights_normalized": False,
     }
   header = square_header(representation, **overrides)
   buf = io.StringIO()

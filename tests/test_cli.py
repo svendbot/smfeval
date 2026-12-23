@@ -61,7 +61,7 @@ def test_validate_ok(tmp_path: Path, capsys: pytest.CaptureFixture):
 
 def test_validate_bad_file(tmp_path: Path):
   p = tmp_path / "broken.SQUARE"
-  p.write_text("#%FORMAT SQUARE/0.3\n")  # missing required fields
+  p.write_text("#%FORMAT SQUARE/0.4\n")  # missing required fields
   rc = main(["validate", str(p)])
   assert rc == 2
 
@@ -602,7 +602,6 @@ def _ensemble(weights: np.ndarray) -> tuple[SquareHeader, EnsembleStep]:
     Representation.ENSEMBLE_SE3,
     weighted=True,
     weight_format=WeightFormat.LINEAR,
-    weights_normalized=False,
   )
   particles = np.zeros((weights.size, 7))
   particles[:, 6] = 1.0

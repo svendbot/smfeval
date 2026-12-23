@@ -4,7 +4,6 @@
 Conventions are pinned by msg/Belief.msg:
   TANGENT_CONVENTION right_perturbation
   TANGENT_ORDER      translation_rotation   (pos at [0..2], rot at [3..5])
-  ROTATION_PARAM     axis_angle
 The 6x6 covariance is stored row-major in msg.covariance; SQUARE wants the
 21 lower-triangular entries in row-major order.
 
@@ -63,7 +62,7 @@ def main():
     for _, msg, _ in bag.read_messages(topics=[topic]):
       if not wrote_header:
         gauge = (getattr(msg, "gauge", "") or "se3").strip()
-        f.write("#%FORMAT SQUARE/0.3\n")
+        f.write("#%FORMAT SQUARE/0.4\n")
         f.write("#%REPRESENTATION gaussian_se3\n")
         f.write("#%POSE_FRAME world\n")
         f.write(f"#%BODY_FRAME {BODY_FRAME}\n")
@@ -73,7 +72,6 @@ def main():
         f.write(f"#%ALGORITHM_VERSION {ALGORITHM_VERSION}\n")
         f.write("#%TANGENT_CONVENTION right_perturbation\n")
         f.write("#%TANGENT_ORDER translation_rotation\n")
-        f.write("#%ROTATION_PARAM axis_angle\n")
         wrote_header = True
 
       ts = msg.header.stamp.to_sec()

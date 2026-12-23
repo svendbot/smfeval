@@ -1,4 +1,4 @@
-#%FORMAT SQUARE/0.3
+#%FORMAT SQUARE/0.4
 #%REPRESENTATION deterministic
 #%POSE_FRAME world
 #%BODY_FRAME imu

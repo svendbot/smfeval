@@ -18,7 +18,7 @@
 - The four exporters rotate the filters' world-frame position covariance into
   the body frame that `right_perturbation` declares. FAST-LIO2 on
   christ-church-03 moves from k = 441 to 416. **SQUARE files written by the
-  earlier converters are mislabelled and should be converted again.**
+  earlier converters are mislabelled and must be exported again.**
 - Aligning a `left_perturbation` belief over `sim3` scaled its lever-arm term
   as well as its translation block. An honest filter read as ANEES 8.7 at
   scale 0.5 and 1.6 at scale 2, instead of 3.
@@ -111,6 +111,13 @@
 
 ### Changed
 
+- The format is SQUARE/0.4 and older files are rejected, which keeps out the
+  mislabelled files of the old exporters. The rows are those of 0.3.
+  `scripts/convert_square_03.py` detects and corrects those files.
+- `TIMESTAMP_UNIT` accepts seconds, milliseconds, microseconds, and nanoseconds.
+  The reader converts to seconds.
+- Removed the header fields `ROTATION_PARAM` (it had one allowed value),
+  `WEIGHTS_NORMALIZED`, and `PARTICLE_COUNT_HINT` (never used).
 - The report's "Recommendations" and "Diagnoses" are one list, `diagnoses`; the
   JSON key `recommendations` is gone. New modes `alignment_uncertain` and
   `unusable_beliefs`. `smfeval.report.recommendations` is removed.
@@ -130,8 +137,8 @@
   "too loose" / "undefined"), derived from k rather than from the ANEES word so
   it can never contradict the factor beside it. `per_axis_factor` is now a
   magnitude >= 1 in both directions.
-- Readers reject decreasing timestamps, a `FORMAT` other than SQUARE/0.3, and a
-  `TIMESTAMP_UNIT` other than seconds. `validate --strict` also fails empty
+- Readers reject decreasing timestamps and a `FORMAT` other than the current
+  one. `validate --strict` also fails empty
   files, non-unit quaternions, and unusable ensemble rows.
 - `uv.lock` is committed and CI installs from it; publishing runs the full test
   workflow first.

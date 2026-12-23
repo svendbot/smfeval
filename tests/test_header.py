@@ -28,14 +28,11 @@ COMMON = f"""\
 GAUSSIAN_TAIL = """\
 #%TANGENT_CONVENTION right_perturbation
 #%TANGENT_ORDER translation_rotation
-#%ROTATION_PARAM axis_angle
 """
 
 ENSEMBLE_TAIL = """\
 #%WEIGHTED true
 #%WEIGHT_FORMAT log
-#%WEIGHTS_NORMALIZED false
-#%PARTICLE_COUNT_HINT 500
 """
 
 
@@ -55,13 +52,11 @@ def test_parse_gaussian():
   assert h.tangent_order is TangentOrder.TRANS_ROT
 
 
-def test_parse_ensemble_optional_count():
+def test_parse_ensemble():
   h = _parse(COMMON.format(rep="ensemble_se3", gauge="sim3") + ENSEMBLE_TAIL)
   assert h.representation is Representation.ENSEMBLE_SE3
   assert h.weighted is True
   assert h.weight_format is WeightFormat.LOG
-  assert h.weights_normalized is False
-  assert h.particle_count_hint == 500
 
 
 def test_parse_deterministic_minimal():
@@ -79,7 +74,7 @@ def test_invalid_gauge_rejected():
   ("old", "new", "match"),
   [
     (FORMAT_VERSION, "SQUARE/99", "unsupported FORMAT"),
-    ("UNIT seconds", "UNIT nanoseconds", "unsupported TIMESTAMP_UNIT"),
+    ("UNIT seconds", "UNIT minutes", "invalid TIMESTAMP_UNIT"),
   ],
 )
 def test_unreadable_version_or_unit_rejected(old, new, match):
@@ -101,13 +96,6 @@ def test_missing_gaussian_field():
   with pytest.raises(
     FormatError, match="missing field for gaussian_se3: TANGENT_ORDER"
   ):
-    _parse(text)
-
-
-def test_unsupported_rotation_param():
-  text = COMMON.format(rep="gaussian_se3", gauge="se3") + GAUSSIAN_TAIL
-  text = text.replace("axis_angle", "quaternion")
-  with pytest.raises(FormatError, match="unsupported ROTATION_PARAM"):
     _parse(text)
 
 

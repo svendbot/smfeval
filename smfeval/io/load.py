@@ -11,6 +11,7 @@ from smfeval.format import (
   SquareHeader,
   TangentConvention,
   TangentOrder,
+  TimestampUnit,
   TumHeader,
 )
 from smfeval.io.header import parse_enum, parse_header
@@ -76,12 +77,11 @@ def _escape_hatch_header(
     pose_frame=pose_frame,
     body_frame=body_frame,
     gauge=gauge,
-    timestamp_unit="seconds",
+    timestamp_unit=TimestampUnit.SECONDS,
     algorithm=algorithm,
     algorithm_version="0",
     tangent_convention=tangent_convention,
     tangent_order=tangent_order,
-    rotation_param="axis_angle",
   )
 
 

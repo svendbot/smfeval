@@ -6,6 +6,7 @@ from smfeval.format import (
   SquareHeader,
   TangentConvention,
   TangentOrder,
+  TimestampUnit,
   TumHeader,
   WeightFormat,
 )
@@ -18,6 +19,7 @@ __all__ = [
   "SquareHeader",
   "TangentConvention",
   "TangentOrder",
+  "TimestampUnit",
   "TumHeader",
   "WeightFormat",
 ]
